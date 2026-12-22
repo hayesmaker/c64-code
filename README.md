@@ -21,6 +21,9 @@ npm run dev
 Open <http://localhost:3001>, make a project and press **Run** (Ctrl+Enter).
 **Import** brings in an existing folder of source.
 
+To use sprites, charsets and maps from C64-Pad, add its `.c64pad` file to a
+project: see [docs/c64-pad.md](docs/c64-pad.md).
+
 In the editor:
 
 | Keys                       | What they do                                     |
@@ -36,14 +39,15 @@ In the editor:
 
 ## Develop
 
-| Command               | What it does                                       |
-| --------------------- | -------------------------------------------------- |
-| `npm test`            | Unit tests                                         |
-| `npm run test:e2e`    | Browser tests (Playwright)                         |
-| `npm run conformance` | Compares our assembler with the real KickAssembler |
-| `npm run typecheck`   | TypeScript                                         |
-| `npm run lint`        | ESLint                                             |
-| `npm run format`      | Prettier, then ESLint's fixes                      |
+| Command                      | What it does                                       |
+| ---------------------------- | -------------------------------------------------- |
+| `npm test`                   | Unit tests                                         |
+| `npm run test:e2e`           | Browser tests (Playwright)                         |
+| `npm run conformance`        | Compares our assembler with the real KickAssembler |
+| `npm run c64pad-conformance` | Compares our C64-Pad files with C64-Pad's exports  |
+| `npm run typecheck`          | TypeScript                                         |
+| `npm run lint`               | ESLint                                             |
+| `npm run format`             | Prettier, then ESLint's fixes                      |
 
 `conformance` needs Java and `KickAss.jar` (in `../KickAssembler`, or set
 `KICKASS`). See [docs/assembler.md](docs/assembler.md).

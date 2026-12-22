@@ -22,6 +22,8 @@ import {
   setMain,
   setText,
 } from '@/project/project'
+import { PadDialog } from '@/c64pad/pad-dialog'
+import { isPadFile, readPadFile } from '@/c64pad/pad-file'
 import { SourceMap, toggle } from '@/debug/source-map'
 import { useStoredBreakpoints } from '@/debug/use-breakpoints'
 import { exportZip } from '@/project/archive'
@@ -52,8 +54,10 @@ import type { BuildTab, Uses } from './build-panel'
 import type { Jump } from './code-editor'
 import type { Help, Place } from './code-index'
 import type { AsmSymbol } from '@/asm/types'
+import type { PadProject } from '@/c64pad/pad-file'
 import type { Machine } from '@/debug/machine'
 import type { Project } from '@/project/project'
+import type { Incoming } from '@/project/archive'
 
 const EmulatorPanel = lazy(() =>
   import('@/emulator/emulator-panel').then((m) => ({
@@ -113,6 +117,8 @@ export function Workbench() {
   const [uses, setUses] = useState<Uses | null>(null)
   /** Where jumps left from, newest last. */
   const visited = useRef<Array<Place>>([])
+  /** C64-Pad projects waiting for a choice of what to add. */
+  const [pads, setPads] = useState<Array<PadProject>>([])
   const addInput = useRef<HTMLInputElement>(null)
   const filesWidth = useStoredSize('c64-code:files', 220, 140, 480)
   const buildHeight = useStoredSize('c64-code:build', 180, 72, 600)
@@ -145,6 +151,23 @@ export function Workbench() {
       showToast((e as Error).message, 4000)
       return false
     }
+  }
+
+  const add = (incoming: Array<Incoming>) => {
+    const isPad = (f: Incoming) => isPadFile(f.path)
+    try {
+      const found = incoming.filter(isPad).map((f) => readPadFile(f.bytes))
+      if (found.length) setPads((waiting) => [...waiting, ...found])
+    } catch (e) {
+      showToast((e as Error).message, 6000)
+    }
+    const others = incoming.filter((f) => !isPad(f))
+    change((p) =>
+      putFiles(
+        p,
+        others.map((f) => fileFromBytes(f.path, f.bytes)),
+      ),
+    )
   }
 
   const run = async () => {
@@ -403,7 +426,7 @@ export function Workbench() {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                title="Add files from this device"
+                title="Add files from this device, or a C64-Pad project"
                 aria-label="Add files from this device"
                 onClick={() => addInput.current?.click()}
               >
@@ -418,14 +441,7 @@ export function Workbench() {
                 onChange={(e) => {
                   const list = [...(e.target.files ?? [])]
                   e.target.value = ''
-                  void readFiles(list).then((incoming) =>
-                    change((p) =>
-                      putFiles(
-                        p,
-                        incoming.map((f) => fileFromBytes(f.path, f.bytes)),
-                      ),
-                    ),
-                  )
+                  void readFiles(list).then(add)
                 }}
               />
             </div>
@@ -511,7 +527,14 @@ export function Workbench() {
                   }
                 />
               ) : (
-                file && <BinaryView bytes={file.bytes} />
+                file && (
+                  <BinaryView
+                    bytes={file.bytes}
+                    onUsePad={
+                      isPadFile(file.path) ? () => add([file]) : undefined
+                    }
+                  />
+                )
               )}
             </div>
             <Splitter
@@ -565,6 +588,20 @@ export function Workbench() {
         </div>
       </div>
 
+      {pads.length > 0 && (
+        <PadDialog
+          key={`${pads[0].id} ${pads.length}`}
+          pad={pads[0]}
+          project={project}
+          onClose={() => setPads((waiting) => waiting.slice(1))}
+          onApply={(fn, done, first) => {
+            setPads((waiting) => waiting.slice(1))
+            if (!change(fn)) return
+            showToast(done, 4000)
+            if (first) open(first)
+          }}
+        />
+      )}
       <PromptDialog
         open={dialog?.kind === 'new'}
         onOpenChange={(o) => !o && setDialog(null)}
@@ -611,8 +648,27 @@ export function Workbench() {
 }
 
 /** The start of a binary file, as a hex dump. */
-function BinaryView({ bytes }: { bytes: Uint8Array }) {
+function BinaryView({
+  bytes,
+  onUsePad,
+}: {
+  bytes: Uint8Array
+  /** For a C64-Pad project: turn it into files for code. */
+  onUsePad?: () => void
+}) {
   const rows = Math.min(256, Math.ceil(bytes.length / 16))
+  if (onUsePad)
+    return (
+      <div className="flex flex-col items-start gap-3 p-4">
+        <p className="text-sm text-muted-foreground">
+          A C64-Pad project. Code can use its sprites, charsets and maps once
+          they are source files.
+        </p>
+        <Button size="sm" onClick={onUsePad}>
+          Choose what to use
+        </Button>
+      </div>
+    )
   return (
     <div className="h-full overflow-auto p-4">
       <p className="mb-3 text-sm text-muted-foreground">

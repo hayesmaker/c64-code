@@ -28,8 +28,9 @@ Choices made along the way, open to change:
 2. **Code intelligence** (done): opcode help with cycle counts, go to label,
    find uses, help on names with their value and comment, completion that fits
    the place. Not done: renaming a name everywhere.
-3. **C64-Pad assets**: import a `.c64pad` project; its sprites, charsets and
-   maps become files the code can use, and update when imported again.
+3. **C64-Pad assets** (done): add a `.c64pad` project; its sprites, charsets
+   and maps become files the code can use, and update when it's added again.
+   See [c64-pad.md](c64-pad.md). Not done: where sprites are placed on maps.
 4. **Debugger** (done): breakpoints in the margin, pause, step over, into and
    out, registers, the next instructions, memory. See
    [debugger.md](debugger.md). Not done: stopping when memory changes, and

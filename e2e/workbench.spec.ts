@@ -295,3 +295,59 @@ test('breakpoints move with their line and survive a reload', async ({
   await page.reload()
   await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(1)
 })
+
+test('a C64-Pad project becomes files, and adding it again updates them', async ({
+  page,
+}) => {
+  await createProject(page, 'Assets')
+  const path = 'src/c64pad/__fixtures__/every-kind.c64pad'
+  const add = page.getByLabel('Add files', { exact: true })
+  await add.setInputFiles(path)
+  const dialog = page.getByRole('dialog', { name: 'Add from “Every Kind”' })
+  await expect(dialog.getByRole('button', { name: 'Add 10' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Clear: Charsets' }).click()
+  await dialog.getByRole('button', { name: 'Clear: Maps' }).click()
+  // A map brings its charset
+  await dialog.getByRole('checkbox', { name: /^Lines/ }).check()
+  await expect(
+    dialog.getByRole('checkbox', { name: /^10-1 256/ }),
+  ).toBeChecked()
+  await dialog.getByRole('button', { name: 'Add 3' }).click()
+  await expect(page.getByRole('tab', { name: 'ships.asm' })).toBeVisible()
+
+  await page.getByRole('tab', { name: 'main.asm' }).click()
+  await replaceCode(
+    page,
+    '* = $2000\n#import "every-kind/ships.asm"\nstart: lda #ships_mc1\n    rts\n',
+  )
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+  await editor(page).getByText('ships_mc1').click()
+  await page.keyboard.press('F12')
+  await expect(page.getByRole('tab', { name: 'ships.asm' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  await expect(editor(page)).toContainText('ships_mc1 = 2')
+
+  // Changed in C64-Pad since
+  const later = readFileSync(path, 'utf8').replace(
+    '"multicolor1": 2,',
+    '"multicolor1": 5,',
+  )
+  await add.setInputFiles({
+    name: 'every-kind.c64pad',
+    mimeType: '',
+    buffer: Buffer.from(later),
+  })
+  const update = page.getByRole('dialog', { name: 'Update from “Every Kind”' })
+  await expect(update.getByRole('checkbox', { name: /^Ships/ })).toBeChecked()
+  // What is here already comes before what could be added
+  await expect(
+    update
+      .getByRole('group', { name: 'Charsets' })
+      .getByRole('checkbox')
+      .first(),
+  ).toHaveAccessibleName(/^10-1.*Up to date/)
+  await update.getByRole('button', { name: 'Update 1' }).click()
+  await expect(editor(page)).toContainText('ships_mc1 = 5')
+})

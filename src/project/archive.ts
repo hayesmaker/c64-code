@@ -61,6 +61,10 @@ export async function importProject(
   const all: Array<ProjectFile> = inside
     .filter((f) => f.path !== MANIFEST)
     .map((f) => fileFromBytes(f.path, f.bytes))
+  if (all.length && all.every((f) => /\.c64pad$/i.test(f.path)))
+    throw new ProjectError(
+      'This is a C64-Pad project. Make or open a project here first, then add it with the “Add files” button above its file list.',
+    )
   if (!all.some(isText))
     throw new ProjectError('There are no source files in this')
   const main = all.some((f) => f.path === manifest?.main)
