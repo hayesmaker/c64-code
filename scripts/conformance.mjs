@@ -1,0 +1,223 @@
+// Compare our assembler with the real KickAssembler, byte for byte.
+//
+//   KICKASS=/path/to/KickAss.jar npm run conformance [-- filter]
+//   npm run conformance -- --update      also rewrite the fixtures' expected files
+//
+// Assembles the snippets in src/asm/__fixtures__, KickAssembler's own examples
+// and any sibling C64 projects found next to this repo. KickAssembler works on
+// copies in node_modules/.cache/conformance, and its output is cached there by
+// the hash of its inputs, so only changed programs run Java again.
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { availableParallelism } from 'node:os'
+import { dirname, join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { build } from 'vite'
+
+const run = promisify(execFile)
+const repo = join(import.meta.dirname, '..')
+const siblings = join(repo, '..')
+const jar = process.env.KICKASS ?? join(siblings, 'KickAssembler/KickAss.jar')
+const cache = join(repo, 'node_modules/.cache/conformance')
+const fixtures = join(repo, 'src/asm/__fixtures__')
+const update = process.argv.includes('--update')
+const filter = process.argv.slice(2).find((a) => !a.startsWith('--'))
+const jobs = Math.max(1, Math.min(6, availableParallelism() - 2))
+
+if (!existsSync(jar)) {
+  console.error(`KickAss.jar not found at ${jar}: set KICKASS`)
+  process.exit(2)
+}
+
+/** root: the folder copied for KickAssembler to work in; main: inside it. */
+const cases = readdirSync(fixtures)
+  .filter((f) => f.endsWith('.asm') && !f.startsWith('_'))
+  .map((f) => ({
+    name: `fixture/${f}`,
+    root: fixtures,
+    main: f,
+    fixture: true,
+  }))
+const add = (name, root, main) => {
+  if (existsSync(join(root, main))) cases.push({ name, root, main })
+}
+const examples = join(dirname(jar), 'Examples')
+if (existsSync(examples))
+  for (const dir of readdirSync(examples))
+    for (const f of readdirSync(join(examples, dir)))
+      if (f.endsWith('.asm')) add(`example/${f}`, join(examples, dir), f)
+add('thrust', join(siblings, 'thrust-c64/src'), 'thrust.asm')
+add('tilt', join(siblings, 'tilt-c64/src'), 'tilt.asm')
+add('c64-gta', join(siblings, 'c64-gta/src'), 'main.asm')
+for (const stub of [
+  'sprite-viewer',
+  'charmap-viewer',
+  'bitmap-viewer',
+  'map-sprites',
+])
+  add(`c64-pad/${stub}`, join(siblings, 'c64-pad/stubs'), `${stub}.asm`)
+
+const walk = (dir) =>
+  readdirSync(dir, { withFileTypes: true })
+    .filter((e) => !['node_modules', '.git'].includes(e.name))
+    .flatMap((e) =>
+      e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)],
+    )
+
+await build({
+  root: repo,
+  configFile: false,
+  logLevel: 'error',
+  publicDir: false,
+  build: {
+    lib: { entry: 'src/asm/assembler.ts', formats: ['es'], fileName: 'asm' },
+    outDir: join(cache, 'bundle'),
+    emptyOutDir: false,
+    minify: false,
+  },
+})
+const { assemble } = await import(
+  pathToFileURL(join(cache, 'bundle/asm.js')).href
+)
+
+/** Files the fixtures share: anything that isn't a test or its result. */
+const helpers = () =>
+  readdirSync(fixtures)
+    .filter((f) => f.startsWith('_') || f.endsWith('.bin'))
+    .map((f) => join(fixtures, f))
+
+/** What KickAssembler makes of a program: files by name, or its complaint. */
+async function reference({ root, main, fixture }) {
+  const hash = createHash('sha256').update(readFileSync(jar)).update(main)
+  const inputs = fixture ? [join(root, main), ...helpers()] : walk(root)
+  for (const f of inputs) hash.update(relative(root, f)).update(readFileSync(f))
+  const work = join(cache, 'work', hash.digest('hex').slice(0, 24))
+  const saved = join(work, 'reference.json')
+  if (existsSync(saved)) return JSON.parse(readFileSync(saved, 'utf8'))
+
+  const src = join(work, 'src')
+  const out = join(work, 'out')
+  mkdirSync(out, { recursive: true })
+  for (const f of inputs) cpSync(f, join(src, relative(root, f)))
+  const args = ['-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC', '-jar', jar]
+  const { stdout, failed } = await run(
+    'java',
+    [...args, main, '-odir', '../out'],
+    { cwd: src, maxBuffer: 1 << 26, timeout: 60_000 },
+  ).catch((e) => ({ stdout: String(e.stdout), failed: true }))
+  const files = {}
+  for (const f of walk(out))
+    if (!/\.(sym|dbg|vs|txt)$/.test(f))
+      files[relative(out, f)] = readFileSync(f).toString('base64')
+  const error = /^\s*(?:Error: |.*\) Error: )(.*)$/m.exec(stdout)?.[1]
+  const result = { files, error: error ?? (failed ? 'failed' : null) }
+  writeFileSync(saved, JSON.stringify(result))
+  return result
+}
+
+function ours({ root, main }) {
+  const started = performance.now()
+  const result = assemble({
+    main,
+    readFile: (path) => {
+      const full = join(root, path)
+      return existsSync(full) && statSync(full).isFile()
+        ? new Uint8Array(readFileSync(full))
+        : undefined
+    },
+  })
+  const files = Object.fromEntries(result.files.map((f) => [f.name, f.bytes]))
+  if (result.prg) files[main.replace(/\.asm$/, '.prg')] ??= result.prg
+  return { ...result, files, ms: performance.now() - started }
+}
+
+function difference(a, b) {
+  if (a.equals(b)) return null
+  let at = 0
+  while (at < a.length && at < b.length && a[at] === b[at]) at++
+  const show = (x) => x.subarray(at, at + 8).toString('hex') || 'the end'
+  const address = (a[0] | (a[1] << 8)) + at - 2
+  return (
+    `differs at offset ${at} ($${address.toString(16)}): ` +
+    `KickAss ${show(a)}, ours ${show(b)} (sizes ${a.length}, ${b.length})`
+  )
+}
+
+/** Programs that use something we don't support yet, by name. */
+const gaps = {
+  'example/Message.asm': 'LoadPicture',
+  'example/FloydSteinberg.asm': 'LoadPicture',
+}
+
+const chosen = cases.filter((c) => !filter || c.name.includes(filter))
+const references = new Array(chosen.length)
+let next = 0
+await Promise.all(
+  Array.from({ length: jobs }, async () => {
+    while (next < chosen.length) {
+      const i = next++
+      references[i] = await reference(chosen[i])
+    }
+  }),
+)
+
+let bad = 0
+let known = 0
+chosen.forEach((c, i) => {
+  const want = references[i]
+  let problems = []
+  let got
+  try {
+    got = ours(c)
+  } catch (e) {
+    problems = [`crashed: ${e.stack}`]
+  }
+  if (got) {
+    const first = got.diagnostics.find((d) => d.severity === 'error')
+    const said =
+      first && `${first.file}:${first.line}:${first.col} ${first.message}`
+    if (want.error && got.ok)
+      problems.push(`KickAss fails (${want.error}), ours doesn't`)
+    if (!want.error && !got.ok) problems.push(`ours fails: ${said}`)
+    if (!want.error && got.ok)
+      for (const [file, data] of Object.entries(want.files)) {
+        const mine = got.files[file]
+        // KickAssembler writes a bare load address when there's no code at all
+        if (!mine && Buffer.from(data, 'base64').length <= 2) continue
+        const d = mine
+          ? difference(Buffer.from(data, 'base64'), Buffer.from(mine))
+          : 'missing from ours'
+        if (d) problems.push(`${file} ${d}`)
+      }
+  }
+  const gap = gaps[c.name]
+  if (problems.length === 1 && gap && problems[0].includes(gap)) {
+    known++
+    console.log(`gap  ${c.name} needs ${gap}`)
+    return
+  }
+  if (problems.length) bad++
+  const time = got ? `${got.ms.toFixed(0)} ms, ${got.passes} passes` : ''
+  const both = want.error && !problems.length ? '(an error in both) ' : ''
+  console.log(`${problems.length ? 'FAIL' : 'ok  '} ${c.name} ${both}${time}`)
+  for (const p of problems) console.log(`       ${p}`)
+  if (update && c.fixture)
+    writeFileSync(
+      join(fixtures, c.main.replace(/\.asm$/, '.json')),
+      `${JSON.stringify(want.error ? { error: true } : { files: want.files }, null, 2)}\n`,
+    )
+})
+console.log(
+  `${chosen.length - bad - known} of ${chosen.length} match KickAssembler, ${known} known gaps, ${bad} wrong`,
+)
+process.exit(bad ? 1 : 0)

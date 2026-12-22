@@ -1,0 +1,60 @@
+import { readFileSync } from 'node:fs'
+import { C64Headless } from 'c64-ready/headless'
+
+/** For tests: a C64 (c64-ready, without a screen) running a PRG. */
+export interface TestC64 {
+  ramRead: (address: number) => number
+  /** Run for `n` steps of 20 ms, about a frame each. */
+  frames: (n: number) => void
+  /** Hold a joystick port 2 direction (1 up, 2 down, 4 left, 8 right). */
+  joystick: (direction: number, held: boolean) => void
+  /** The 320 × 200 screen (no border), as 0xBBGGRR per pixel. */
+  screen: () => Uint32Array
+}
+
+interface Emulator {
+  ramRead: (address: number) => number
+  ramWrite: (address: number, value: number) => void
+  joystickPush: (port: number, direction: number) => void
+  joystickRelease: (port: number, direction: number) => void
+  getFrameBuffer: () => { width: number; height: number; data: Uint8Array }
+}
+
+/** Start a PRG as a user would, and let it run for a few seconds. */
+export async function runPrg(prg: Uint8Array): Promise<TestC64> {
+  // Node's fetch can't read files: hand the WASM over as a data: URL.
+  const wasm = readFileSync('node_modules/c64-ready/public/c64.wasm')
+  const c64 = new C64Headless(
+    `data:application/wasm;base64,${wasm.toString('base64')}`,
+  )
+  await c64.init()
+  const frames = (n: number) => {
+    for (let i = 0; i < n; i++) c64.stepAndCapture(20)
+  }
+  frames(150) // boot to READY.
+  await c64.loadGame({ type: 'prg', data: prg })
+  const emulator = (c64 as unknown as { emulator: Emulator }).emulator
+  // Type RUN: the keyboard buffer at $0277, its length at $c6.
+  ;[...'RUN\r'].forEach((ch, i) =>
+    emulator.ramWrite(0x277 + i, ch.charCodeAt(0)),
+  )
+  emulator.ramWrite(0xc6, 4)
+  frames(150)
+  return {
+    ramRead: (address) => emulator.ramRead(address),
+    frames,
+    joystick: (direction, held) =>
+      held
+        ? emulator.joystickPush(2, direction)
+        : emulator.joystickRelease(2, direction),
+    screen: () => {
+      const { width, height, data } = emulator.getFrameBuffer()
+      const left = (width - 320) / 2
+      const top = (height - 200) / 2
+      return Uint32Array.from({ length: 320 * 200 }, (_, i) => {
+        const o = ((top + Math.floor(i / 320)) * width + left + (i % 320)) * 4
+        return data[o] | (data[o + 1] << 8) | (data[o + 2] << 16)
+      })
+    },
+  }
+}

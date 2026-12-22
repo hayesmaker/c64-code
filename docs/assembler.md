@@ -1,0 +1,43 @@
+# The assembler
+
+`src/asm/` is a KickAssembler-compatible assembler with no browser code in it,
+so it runs in a worker, in tests, and later in the ports.
+
+| File                                 | Part                                                   |
+| ------------------------------------ | ------------------------------------------------------ |
+| `lexer.ts`                           | Preprocessor (`#if`, `#import`…) and tokens            |
+| `parser.ts`, `ast.ts`                | Syntax tree, with recovery at the next line            |
+| `scope.ts`                           | Names, namespaces, label scopes, multi labels          |
+| `values.ts`, `library.ts`            | Script values and built-in functions                   |
+| `segments.ts`                        | Memory blocks, segments, PRG output                    |
+| `assembler.ts`                       | Runs the program, pass after pass, until labels settle |
+| `build.ts`, `worker.ts`, `client.ts` | Assembling a project in the background                 |
+
+## Passes
+
+Every pass runs the whole program again, reading labels further down from the
+pass before, until nothing moves. A value that rests on a label further down is
+marked `late`; instructions using one take the absolute form even if it turns
+out to be in the zero page, as in KickAssembler. `.zp { }` lifts that.
+
+## Checking against KickAssembler
+
+`npm run conformance` assembles each program with both and compares the bytes:
+the snippets in `src/asm/__fixtures__`, KickAssembler's own examples, and
+thrust-c64, tilt-c64, c64-gta and C64-Pad's stubs when they're beside this
+repo. `npm run conformance -- --update` saves the results for the snippets, so
+`npm test` checks those without Java.
+
+When something assembles differently, add a snippet that shows it.
+
+## Not supported yet
+
+- `LoadPicture`, `createFile`
+- `.disk`
+- Plugins and modifiers, apart from `BasicUpstart` (so no crunchers: `.lz`,
+  `.dali`…; Rainbow Islands needs these)
+- `.modify`, `.filemodify`, `.define`
+- `.assert` and `.asserterror` with blocks of code
+
+All of these say so in the problems list. More forgiving than KickAssembler:
+several statements on a line without `;`, and `++x`.

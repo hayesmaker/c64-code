@@ -1,0 +1,218 @@
+/**
+ * A project: a folder of files, one of which is assembled. All changes return
+ * a new project (or the same one, when nothing changed).
+ */
+
+export const PROJECT_VERSION = 1
+
+export interface TextFile {
+  path: string
+  text: string
+}
+
+export interface BinaryFile {
+  path: string
+  bytes: Uint8Array
+}
+
+export type ProjectFile = TextFile | BinaryFile
+
+export interface Project {
+  version: typeof PROJECT_VERSION
+  id: string
+  name: string
+  /** Path of the file that gets assembled. */
+  main: string
+  files: Array<ProjectFile>
+  createdAt: string
+  updatedAt: string
+}
+
+export class ProjectError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ProjectError'
+  }
+}
+
+export const isText = (f: ProjectFile): f is TextFile => 'text' in f
+
+const STARTER = `// Border colours: press Run (Ctrl+Enter) to see it on the C64.
+
+BasicUpstart2(start)
+
+.const BORDER = $d020
+.const RASTER = $d012
+
+* = $1000 "Main"
+
+start:
+    sei
+loop:
+    lda RASTER          // the line being drawn...
+    and #$07
+    sta BORDER          // ...picks the border's colour
+    jmp loop
+`
+
+export function createProject({
+  name,
+  files,
+  main,
+}: {
+  name: string
+  files?: Array<ProjectFile>
+  main?: string
+}): Project {
+  const now = new Date().toISOString()
+  const all = sortFiles(files ?? [{ path: 'main.asm', text: STARTER }])
+  return {
+    version: PROJECT_VERSION,
+    id: crypto.randomUUID(),
+    name,
+    main: main ?? guessMain(all),
+    files: all,
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+/**
+ * Which file to assemble, for a folder that doesn't say: one called main.asm,
+ * else the source file no other file imports.
+ */
+export function guessMain(files: Array<ProjectFile>): string {
+  const sources = files
+    .filter(isText)
+    .filter((f) => /\.(asm|s|a)$/i.test(f.path))
+  const named = sources.find((f) => /(^|\/)main\.asm$/i.test(f.path))
+  if (named) return named.path
+  const imported = new Set(
+    sources.flatMap((f) =>
+      [...f.text.matchAll(/[#.]import(?:if)?[^"\n]*"([^"]+)"/g)].map((m) =>
+        baseName(m[1]),
+      ),
+    ),
+  )
+  const tops = sources.filter((f) => !imported.has(baseName(f.path)))
+  const largest = (list: Array<TextFile>) =>
+    [...list].sort((a, b) => b.text.length - a.text.length).at(0)
+  return (largest(tops) ?? largest(sources) ?? files.at(0))?.path ?? 'main.asm'
+}
+
+export const baseName = (path: string) => path.replace(/^.*\//, '')
+
+export function touchProject(p: Project): Project {
+  return { ...p, updatedAt: new Date().toISOString() }
+}
+
+export function renameProject(p: Project, name: string): Project {
+  return name === p.name ? p : { ...p, name }
+}
+
+export function findFile(p: Project, path: string): ProjectFile | undefined {
+  return p.files.find((f) => f.path === path)
+}
+
+export function setText(p: Project, path: string, text: string): Project {
+  const file = findFile(p, path)
+  if (!file || !isText(file) || file.text === text) return p
+  return {
+    ...p,
+    files: p.files.map((f) => (f === file ? { path, text } : f)),
+  }
+}
+
+export function setMain(p: Project, path: string): Project {
+  return path === p.main || !findFile(p, path) ? p : { ...p, main: path }
+}
+
+/** Tidy a path someone typed; throws if it can't be used. */
+export function cleanPath(path: string): string {
+  const parts = path
+    .trim()
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((s) => s !== '' && s !== '.')
+  if (!parts.length) throw new ProjectError('A file needs a name')
+  if (parts.includes('..'))
+    throw new ProjectError("A file can't be outside the project")
+  return parts.join('/')
+}
+
+/** Add files; ones with the path of an existing file replace it. */
+export function putFiles(p: Project, files: Array<ProjectFile>): Project {
+  if (!files.length) return p
+  const paths = new Set(files.map((f) => f.path))
+  return {
+    ...p,
+    files: sortFiles([...p.files.filter((f) => !paths.has(f.path)), ...files]),
+  }
+}
+
+export function addFile(p: Project, path: string): Project {
+  const clean = cleanPath(path)
+  if (findFile(p, clean))
+    throw new ProjectError(`There is already a file called ${clean}`)
+  return putFiles(p, [{ path: clean, text: '' }])
+}
+
+export function renameFile(p: Project, from: string, to: string): Project {
+  const clean = cleanPath(to)
+  const file = findFile(p, from)
+  if (!file || clean === from) return p
+  if (findFile(p, clean))
+    throw new ProjectError(`There is already a file called ${clean}`)
+  return {
+    ...p,
+    main: p.main === from ? clean : p.main,
+    files: sortFiles(
+      p.files.map((f) => (f === file ? { ...f, path: clean } : f)),
+    ),
+  }
+}
+
+export function deleteFile(p: Project, path: string): Project {
+  if (path === p.main)
+    throw new ProjectError(
+      "This is the file that gets assembled, so it can't be deleted. Make another file the main one first.",
+    )
+  return { ...p, files: p.files.filter((f) => f.path !== path) }
+}
+
+/** By folder, folders after the files beside them. */
+function sortFiles(files: Array<ProjectFile>): Array<ProjectFile> {
+  return [...files].sort((a, b) => a.path.localeCompare(b.path))
+}
+
+const TEXT_NAMES =
+  /\.(asm|s|a|inc|lib|sym|txt|md|json|cfg|sh|py|js|ts|csv|xml|yml|yaml|html|css|log)$|(^|\/)[^./]+$/i
+
+/** Bytes from disk as a project file: text when it looks like it. */
+export function fileFromBytes(path: string, bytes: Uint8Array): ProjectFile {
+  if (TEXT_NAMES.test(path) && !bytes.includes(0)) {
+    try {
+      return {
+        path,
+        text: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+      }
+    } catch {
+      // Older sources are often Latin-1 rather than UTF-8.
+      if (/\.(asm|s|a|inc|lib)$/i.test(path))
+        return { path, text: new TextDecoder('windows-1252').decode(bytes) }
+    }
+  }
+  return { path, bytes }
+}
+
+/** Check a project read from storage or a file. */
+export function checkProject(raw: unknown): Project {
+  const p = raw as Partial<Project> | null
+  if (typeof p !== 'object' || p === null || !Array.isArray(p.files))
+    throw new ProjectError('This project is damaged')
+  if (typeof p.version !== 'number' || Number(p.version) > PROJECT_VERSION)
+    throw new ProjectError(
+      'This project was saved by a newer C64-Code: please update the app',
+    )
+  return p as Project
+}

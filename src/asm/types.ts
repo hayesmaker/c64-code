@@ -1,0 +1,81 @@
+/** Public types of the assembler. Nothing here depends on a browser. */
+
+export type Severity = 'error' | 'warning'
+
+/** A place in a source file. Lines and columns count from 1. */
+export interface Pos {
+  file: string
+  line: number
+  col: number
+  /** Column after the last character. */
+  endCol: number
+}
+
+export interface Diagnostic extends Pos {
+  severity: Severity
+  message: string
+}
+
+export interface MemoryBlock {
+  segment: string
+  name: string
+  start: number
+  bytes: Uint8Array
+  virtual: boolean
+}
+
+export interface OutputFile {
+  name: string
+  bytes: Uint8Array
+}
+
+export interface AsmSymbol {
+  /** Full name, with scopes: `clearScreen.loop` */
+  name: string
+  kind: 'label' | 'const' | 'var'
+  value: number
+}
+
+/** Bytes that one source line produced, at their run-time address. */
+export interface LineSpan {
+  address: number
+  length: number
+  file: string
+  line: number
+}
+
+export interface AssembleOptions {
+  /** Path of the main source file, as `readFile` knows it. */
+  main: string
+  readFile: (path: string) => Uint8Array | undefined
+  /** Preprocessor symbols, like KickAssembler's -define. */
+  defines?: Array<string>
+  /** Folders searched after the source file's own, like -libdir. */
+  libDirs?: Array<string>
+}
+
+export interface AssembleResult {
+  ok: boolean
+  diagnostics: Array<Diagnostic>
+  /** The Default segment as a PRG (load address first); null when empty. */
+  prg: Uint8Array | null
+  /** Files made by .file and by segments with outPrg / outBin. */
+  files: Array<OutputFile>
+  blocks: Array<MemoryBlock>
+  symbols: Array<AsmSymbol>
+  lines: Array<LineSpan>
+  breakpoints: Array<number>
+  /** What .print wrote. */
+  output: Array<string>
+  passes: number
+}
+
+export class AsmError extends Error {
+  constructor(
+    message: string,
+    readonly pos?: Pos,
+  ) {
+    super(message)
+    this.name = 'AsmError'
+  }
+}
