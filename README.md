@@ -21,6 +21,16 @@ npm run dev
 Open <http://localhost:3001>, make a project and press **Run** (Ctrl+Enter).
 **Import** brings in an existing folder of source.
 
+In the editor:
+
+| Keys                       | What they do                                     |
+| -------------------------- | ------------------------------------------------ |
+| Ctrl+Enter                 | Run                                              |
+| F12 or Ctrl+click          | Go to where a name is defined (or imported file) |
+| Shift+F12                  | Find a name's uses                               |
+| Alt+Left (Ctrl+- on a Mac) | Back                                             |
+| F1, or point at a word     | Help on an instruction or name                   |
+
 ## Develop
 
 | Command               | What it does                                       |

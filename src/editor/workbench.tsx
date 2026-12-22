@@ -32,10 +32,15 @@ import {
 import { cn } from '@/lib/utils'
 import { BuildPanel } from './build-panel'
 import { CodeEditor } from './code-editor'
+import { CodeIndex, fileAt, lineOf, wordAt } from './code-index'
 import { FileTree } from './file-tree'
+import { signature } from './help-tooltip'
 import { Splitter, useStoredSize } from './splitter'
 import { useBuild } from './use-build'
+import type { Known } from './asm-language'
+import type { BuildTab, Uses } from './build-panel'
 import type { Jump } from './code-editor'
+import type { Place } from './code-index'
 import type { Project } from '@/project/project'
 
 const EmulatorPanel = lazy(() =>
@@ -43,6 +48,8 @@ const EmulatorPanel = lazy(() =>
     default: m.EmulatorPanel,
   })),
 )
+
+const NOTHING = { symbols: [], definitions: [], references: [], lines: [] }
 
 type DialogState =
   | { kind: 'new' }
@@ -63,6 +70,10 @@ export function Workbench() {
     run: number
     note?: string
   } | null>(null)
+  const [buildTab, setBuildTab] = useState<BuildTab>('problems')
+  const [uses, setUses] = useState<Uses | null>(null)
+  /** Where jumps left from, newest last. */
+  const visited = useRef<Array<Place>>([])
   const addInput = useRef<HTMLInputElement>(null)
   const filesWidth = useStoredSize('c64-code:files', 220, 140, 480)
   const buildHeight = useStoredSize('c64-code:build', 180, 72, 600)
@@ -143,11 +154,58 @@ export function Workbench() {
       ),
     [diagnostics],
   )
-  // Names from the last build that worked, so they last while you type.
-  const [symbols, setSymbols] = useState(result?.symbols ?? [])
+  // Names from the last build that got as far as running the source, so
+  // they last while a line is half typed.
+  const [index, setIndex] = useState(() => new CodeIndex(NOTHING))
+  const [known, setKnown] = useState<Known>(NOTHING)
   useEffect(() => {
-    if (result?.ok) setSymbols(result.symbols)
+    if (!result?.passes) return
+    setIndex(new CodeIndex(result))
+    if (result.ok) setKnown(result)
   }, [result])
+
+  const jumpTo = ({ file: path, line, col }: Place) => {
+    open(path)
+    setJump((j) => ({ path, line, col, id: (j?.id ?? 0) + 1 }))
+  }
+  /** Look a name up in a build of the source as it is now, if that works. */
+  const lookUp = async (at: Place) => {
+    const fresh = await build()
+    const names = fresh?.passes ? new CodeIndex(fresh) : index
+    return { names, definition: names.definition(project, at) }
+  }
+  const goToDefinition = async (at: Place) => {
+    const path = fileAt(project, at)
+    const to = path
+      ? { file: path, line: 1, col: 1 }
+      : (await lookUp(at)).definition
+    if (!to) {
+      const word = wordAt(lineOf(project, at), at.col)
+      if (word) showToast(`‘${word}’ isn’t defined in this project`)
+      return
+    }
+    visited.current.push(at)
+    jumpTo(to)
+  }
+  const findUses = async (at: Place) => {
+    const { names, definition } = await lookUp(at)
+    if (!definition) {
+      showToast('Put the cursor on a name to find its uses')
+      return
+    }
+    setUses({
+      name: signature(definition),
+      places: names
+        .uses(definition)
+        .map((p) => ({ ...p, text: lineOf(project, p) })),
+    })
+    setBuildTab('uses')
+  }
+  const goBack = () => {
+    let to = visited.current.pop()
+    while (to && !findFile(project, to.file)) to = visited.current.pop()
+    if (to) jumpTo(to)
+  }
 
   return (
     <div className="flex h-dvh flex-col overflow-clip bg-desk p-3 compact:p-1.5">
@@ -307,7 +365,13 @@ export function Workbench() {
                   path={active}
                   text={file.text}
                   diagnostics={diagnostics}
-                  symbols={symbols}
+                  names={{
+                    known,
+                    help: (at) => index.help(project, at),
+                    goToDefinition: (at) => void goToDefinition(at),
+                    findUses: (at) => void findUses(at),
+                    goBack,
+                  }}
                   jump={jump}
                   onChange={(path, text) =>
                     session.update((p) => setText(p, path, text))
@@ -327,15 +391,10 @@ export function Workbench() {
               <BuildPanel
                 result={result}
                 error={error}
-                onJump={(d) => {
-                  open(d.file)
-                  setJump((j) => ({
-                    path: d.file,
-                    line: d.line,
-                    col: d.col,
-                    id: (j?.id ?? 0) + 1,
-                  }))
-                }}
+                uses={uses}
+                tab={buildTab}
+                onTab={setBuildTab}
+                onJump={jumpTo}
               />
             </div>
           </main>

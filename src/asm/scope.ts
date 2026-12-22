@@ -1,5 +1,6 @@
 import type { Stmt } from './ast'
 import type { Value } from './values'
+import type { Definition as Site } from './types'
 
 export type SymbolKind = 'label' | 'const' | 'var'
 
@@ -11,6 +12,8 @@ export interface Sym {
    * it take the absolute form, even if it turns out to be in the zero page.
    */
   late: boolean
+  /** Where it's defined, for the editor. */
+  site?: Site
   /** Labels inside: `label.inner`. */
   scope?: Scope
   /** One scope for each time round a loop: `label[2].inner`. */
@@ -23,6 +26,7 @@ export interface Callable {
   def: Definition
   /** Where it was defined: its body sees the names there. */
   scope: Scope
+  site: Site
 }
 
 /**

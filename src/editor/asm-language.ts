@@ -5,15 +5,18 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
-import { MNEMONICS } from '@/asm/opcodes'
+import { CPUS, MNEMONICS } from '@/asm/opcodes'
+import { opcodeHelp } from '@/asm/opcode-help'
 import { DIRECTIVES } from '@/asm/parser'
 import { BUILTINS, CONSTANTS } from '@/asm/library'
 import type { StringStream } from '@codemirror/language'
 import type {
+  Completion,
   CompletionContext,
   CompletionResult,
 } from '@codemirror/autocomplete'
-import type { AsmSymbol } from '@/asm/types'
+import { show, signature } from './help-tooltip'
+import type { AsmSymbol, Definition } from '@/asm/types'
 
 interface State {
   comment: boolean
@@ -84,7 +87,7 @@ const directives = [...DIRECTIVES].map((d) => ({
   label: `.${d}`,
   type: 'keyword',
 }))
-const names = [
+const names: Array<Completion> = [
   ...[...BUILTINS.keys()].map((label) => ({ label, type: 'function' })),
   ...[...CONSTANTS.keys()].map((label) => ({
     label,
@@ -93,34 +96,116 @@ const names = [
   })),
 ]
 
-const hex = (n: number) => `$${n.toString(16).padStart(n > 0xff ? 4 : 2, '0')}`
+const instructions = [...CPUS._6502.keys()].map((label): Completion => {
+  const help = opcodeHelp(label)
+  return {
+    label,
+    type: 'keyword',
+    detail: help?.does,
+    boost: help?.undocumented ? -30 : 20,
+  }
+})
+const upperCase = instructions.map((c) => ({
+  ...c,
+  label: c.label.toUpperCase(),
+}))
 
-/** Suggests directives, and the names the last good build knows about. */
-export function completions(symbols: () => Array<AsmSymbol>) {
+const TYPES: Record<Definition['kind'], string> = {
+  label: 'variable',
+  const: 'constant',
+  var: 'variable',
+  function: 'function',
+  macro: 'function',
+  pseudocommand: 'function',
+  struct: 'type',
+  namespace: 'namespace',
+  parameter: 'variable',
+}
+
+/** What the last good build knows about. */
+export interface Known {
+  symbols: Array<AsmSymbol>
+  definitions: Array<Definition>
+}
+
+/** Names from the source: plain ones, and labels in scopes in full. */
+function ownNames({ symbols, definitions }: Known): Array<Completion> {
+  const out = new Map<string, Completion>()
+  for (const d of definitions) {
+    if (!d.name || out.has(d.name)) continue
+    out.set(d.name, {
+      label: d.name,
+      type: TYPES[d.kind],
+      detail: d.params?.length
+        ? signature(d).slice(d.name.length).trim()
+        : d.value === undefined
+          ? ''
+          : show(d.value),
+      boost: 10,
+    })
+  }
+  for (const s of symbols) {
+    if (!s.name.includes('.') || s.name.includes('[')) continue
+    out.set(s.name, { label: s.name, type: 'variable', detail: show(s.value) })
+  }
+  return [...out.values()]
+}
+
+/** Suggests instructions, directives and names, as fits the place. */
+export function completions(known: () => Known) {
   return (context: CompletionContext): CompletionResult | null => {
     const line = context.state.doc.lineAt(context.pos)
-    if (/\/\//.test(line.text.slice(0, context.pos - line.from))) return null
+    const before = line.text.slice(0, context.pos - line.from)
+    if (/\/\/|^[^"]*(?:"[^"]*"[^"]*)*"[^"]*$/.test(before)) return null
+    const offer = (from: number, options: Array<Completion>, typed: RegExp) => {
+      // Once a whole name is typed the list goes away, so that Enter starts
+      // a new line rather than choosing what's already there.
+      const whole = new Set(options.map((o) => o.label))
+      if (!context.explicit && whole.has(before.slice(from - line.from)))
+        return null
+      return {
+        from,
+        options,
+        validFor: (text: string) => typed.test(text) && !whole.has(text),
+      }
+    }
     const directive = context.matchBefore(/(?:^|\s)\.\w*/)
-    if (directive) {
-      const from = directive.from + directive.text.indexOf('.')
-      return { from, options: directives, validFor: /^\.\w*$/ }
-    }
+    if (directive)
+      return offer(
+        directive.from + directive.text.indexOf('.'),
+        directives,
+        /^\.\w*$/,
+      )
     const word = context.matchBefore(/[A-Za-z_][\w.]*/)
-    if (!word || (!context.explicit && word.text.length < 2)) return null
-    // `.byte` typed after a space is a directive, not the end of a name
-    const own = symbols()
-      .filter((s) => !s.name.includes('['))
-      .map((s) => ({
-        label: s.name,
-        type: s.kind === 'label' ? 'variable' : 'constant',
-        detail: Number.isInteger(s.value) && s.value >= 0 ? hex(s.value) : '',
-        boost: 10,
-      }))
-    return {
-      from: word.from,
-      options: [...own, ...names],
-      validFor: /^[\w.]*$/,
-    }
+    if (!word && !context.explicit) return null
+    const from = word?.from ?? context.pos
+    const first = /(?:^|[{};]|[A-Za-z_]\w*:|![\w]*:)\s*[:@]?$/.test(
+      before.slice(0, from - line.from),
+    )
+    if (!context.explicit && (word?.text.length ?? 0) < 2) return null
+    const { symbols, definitions } = known()
+    const runs = (d: Definition) =>
+      d.kind === 'macro' || d.kind === 'pseudocommand'
+    if (first)
+      return offer(
+        from,
+        [
+          ...ownNames({ symbols: [], definitions: definitions.filter(runs) }),
+          ...(/^[A-Z]/.test(word?.text ?? '') ? upperCase : instructions),
+        ],
+        /^\w*$/,
+      )
+    return offer(
+      from,
+      [
+        ...ownNames({
+          symbols,
+          definitions: definitions.filter((d) => !runs(d)),
+        }),
+        ...names,
+      ],
+      /^[\w.]*$/,
+    )
   }
 }
 

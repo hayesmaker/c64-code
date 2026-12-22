@@ -36,12 +36,39 @@ export interface AsmSymbol {
   value: number
 }
 
+/** Where a name comes from. Its place is that of the name itself. */
+export interface Definition extends Pos {
+  name: string
+  kind:
+    | 'label'
+    | 'const'
+    | 'var'
+    | 'function'
+    | 'macro'
+    | 'pseudocommand'
+    | 'struct'
+    | 'namespace'
+    | 'parameter'
+  /** For labels and constants with one value throughout. */
+  value?: number | string | boolean
+  /** Of functions, macros and pseudocommands; the fields of a struct. */
+  params?: Array<string>
+}
+
+/** A name being used. */
+export interface Reference extends Pos {
+  /** Index in `definitions`. */
+  to: number
+}
+
 /** Bytes that one source line produced, at their run-time address. */
 export interface LineSpan {
   address: number
   length: number
   file: string
   line: number
+  /** First byte, if it's an instruction. */
+  opcode?: number
 }
 
 export interface AssembleOptions {
@@ -63,6 +90,9 @@ export interface AssembleResult {
   files: Array<OutputFile>
   blocks: Array<MemoryBlock>
   symbols: Array<AsmSymbol>
+  /** Every name defined in code that was assembled, and where each is used. */
+  definitions: Array<Definition>
+  references: Array<Reference>
   lines: Array<LineSpan>
   breakpoints: Array<number>
   /** What .print wrote. */

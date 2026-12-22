@@ -1,10 +1,15 @@
-import { useState } from 'react'
 import { CircleX, TriangleAlert } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { BuildResult } from '@/asm/build'
-import type { Diagnostic } from '@/asm/types'
+import type { Place } from './code-index'
 
-type Tab = 'problems' | 'output' | 'memory'
+export type BuildTab = 'problems' | 'output' | 'memory' | 'uses'
+
+/** Where a name is used, to list. */
+export interface Uses {
+  name: string
+  places: Array<Place & { text: string }>
+}
 
 const hex = (n: number) => `$${n.toString(16).padStart(4, '0')}`
 
@@ -12,19 +17,25 @@ const hex = (n: number) => `$${n.toString(16).padStart(4, '0')}`
 export function BuildPanel({
   result,
   error,
+  uses,
+  tab,
+  onTab,
   onJump,
 }: {
   result: BuildResult | null
   error: string | null
-  onJump: (d: Diagnostic) => void
+  uses: Uses | null
+  tab: BuildTab
+  onTab: (tab: BuildTab) => void
+  onJump: (to: Place) => void
 }) {
-  const [tab, setTab] = useState<Tab>('problems')
   const problems = result?.diagnostics ?? []
   const count = problems.length + (error ? 1 : 0)
-  const tabs: Array<{ id: Tab; label: string }> = [
+  const tabs: Array<{ id: BuildTab; label: string }> = [
     { id: 'problems', label: count ? `Problems (${count})` : 'Problems' },
     { id: 'output', label: 'Output' },
     { id: 'memory', label: 'Memory' },
+    ...(uses ? [{ id: 'uses' as const, label: `Uses of ${uses.name}` }] : []),
   ]
   return (
     <section
@@ -45,7 +56,7 @@ export function BuildPanel({
               'border-b-2 border-transparent px-2 text-sm text-muted-foreground hover:text-foreground',
               tab === t.id && 'border-primary text-foreground',
             )}
-            onClick={() => setTab(t.id)}
+            onClick={() => onTab(t.id)}
           >
             {t.label}
           </button>
@@ -103,6 +114,25 @@ export function BuildPanel({
               ? result.output.join('\n')
               : 'Nothing printed. Use .print to write here.'}
           </pre>
+        )}
+        {tab === 'uses' && uses && (
+          <ul className="py-1">
+            {uses.places.map((p, i) => (
+              <li key={i}>
+                <button
+                  type="button"
+                  className="flex w-full gap-4 px-3 py-1 text-left font-mono text-xs hover:bg-muted"
+                  onClick={() => onJump(p)}
+                >
+                  <span className="flex-1 truncate">{p.text.trim()}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {i === 0 && 'defined at '}
+                    {p.file}:{p.line}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
         {tab === 'memory' && (
           <table className="w-full font-mono text-xs">

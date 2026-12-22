@@ -20,6 +20,15 @@ pass before, until nothing moves. A value that rests on a label further down is
 marked `late`; instructions using one take the absolute form even if it turns
 out to be in the zero page, as in KickAssembler. `.zp { }` lifts that.
 
+## Names, for the editor
+
+Each pass notes where every name is defined and used, by the scope rules it
+assembles with, so go to label is exact. Code that didn't run, such as a macro
+nobody calls, isn't noted: `src/editor/code-index.ts` then goes by the name.
+
+`opcode-help.ts` has what each instruction does and its cycles. Its test times
+every one, `brk` apart, on the emulated C64.
+
 ## Checking against KickAssembler
 
 `npm run conformance` assembles each program with both and compares the bytes:

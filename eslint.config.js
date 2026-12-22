@@ -29,6 +29,8 @@ export default [
       'eslint.config.js',
       'prettier.config.js',
       '.output/**',
+      'test-results/**',
+      'playwright-report/**',
       'dist/**',
       'build/**',
       'android/**',

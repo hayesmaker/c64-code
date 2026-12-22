@@ -130,3 +130,75 @@ test('a project exports as a zip and comes back', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Round trip' })).toBeAttached()
   await expect(editor(page)).toContainText('lda #RED')
 })
+
+const NAMES = `* = $1000
+    jmp finish
+    lda table,x
+// Where it all ends
+finish:
+    rts
+table: .byte 1
+`
+
+test('go to a label, find its uses, and go back', async ({ page }) => {
+  await createProject(page, 'Names')
+  await replaceCode(page, NAMES)
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('End')
+  await page.keyboard.press('F12')
+  const line = page.locator('.cm-activeLine')
+  await expect(line).toHaveText('finish:')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await expect(line).toHaveText('    jmp finish')
+
+  await page.keyboard.press('Shift+F12')
+  const uses = page.getByRole('tabpanel').getByRole('listitem')
+  await expect(uses).toHaveCount(2)
+  await uses.first().click()
+  await expect(line).toHaveText('finish:')
+
+  await page
+    .locator('.cm-line', { hasText: 'lda table' })
+    .getByText('table')
+    .click({ modifiers: ['ControlOrMeta'], position: { x: 90, y: 8 } })
+  await expect(line).toHaveText('table: .byte 1')
+})
+
+test('help shows cycle counts, and what a label is', async ({ page }) => {
+  await createProject(page, 'Help')
+  await replaceCode(page, NAMES)
+  const help = page.getByLabel('Help')
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('End')
+  await expect(
+    page.getByRole('status').getByText(/^Assembled 8 bytes/),
+  ).toBeVisible()
+  await page.keyboard.press('F1')
+  await expect(help).toContainText('label finish = $1006 (4102)')
+  await expect(help).toContainText('Where it all ends')
+  await page.keyboard.press('Escape')
+  await expect(help).toBeHidden()
+
+  await page.getByText('lda', { exact: true }).hover()
+  await expect(help).toContainText('Load A')
+  await expect(help.locator('[aria-current]')).toHaveText('lda $1234,x34+$bd')
+})
+
+test('Enter after a finished word starts a new line', async ({ page }) => {
+  await createProject(page, 'Enter')
+  await replaceCode(page, '')
+  await page.keyboard.type('    ld', { delay: 60 })
+  await expect(page.getByRole('option', { name: /^lda/ })).toBeVisible()
+  await page.keyboard.type('x #1', { delay: 60 })
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('rts', { delay: 60 })
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('nop')
+  await expect(page.locator('.cm-line')).toHaveText([
+    '    ldx #1',
+    '    rts',
+    '    nop',
+  ])
+})

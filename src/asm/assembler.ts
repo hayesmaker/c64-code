@@ -29,10 +29,12 @@ import type {
   AsmSymbol,
   AssembleOptions,
   AssembleResult,
+  Definition,
   Diagnostic,
   LineSpan,
   OutputFile,
   Pos,
+  Reference,
 } from './types'
 
 const MAX_PASSES = 40
@@ -101,6 +103,8 @@ export function assemble(options: AssembleOptions): AssembleResult {
     files: [],
     blocks: [],
     symbols: [],
+    definitions: [],
+    references: [],
     lines: [],
     breakpoints: [],
     output: [],
@@ -196,7 +200,13 @@ class Pass {
     pos: Pos
     scope: Scope
   }> = []
-  private readonly structs = new Map<string, Array<string>>()
+  private readonly structs = new Map<
+    string,
+    { fields: Array<string>; site: Definition }
+  >()
+  /** What is defined and used where, by the place in the source. */
+  private readonly sites = new Map<Pos, Definition>()
+  private readonly uses = new Map<Pos, Definition>()
   private usesSegmentOut = false
 
   private segment: Segment
@@ -347,6 +357,7 @@ class Pass {
           })),
       ),
       symbols: this.symbolList(),
+      ...this.index(),
       lines: this.lines,
       breakpoints: this.breakpoints,
       output: this.output,
@@ -366,6 +377,54 @@ class Pass {
     }
     walk(this.root, '')
     return out
+  }
+
+  /** Definitions and uses, once each however often their code ran. */
+  private index(): Pick<AssembleResult, 'definitions' | 'references'> {
+    const key = (p: Pos) => `${p.file}:${p.line}:${p.col}`
+    const definitions: Array<Definition> = []
+    const known = new Map<string, number>()
+    for (const site of this.sites.values()) {
+      if (known.has(key(site))) continue
+      known.set(key(site), definitions.length)
+      definitions.push(site)
+    }
+    const references = new Map<string, Reference>()
+    for (const [{ file, line, col, endCol }, site] of this.uses) {
+      const to = known.get(key(site))
+      const use = { file, line, col, endCol }
+      if (to !== undefined) references.set(key(use), { ...use, to })
+    }
+    return { definitions, references: [...references.values()] }
+  }
+
+  /** Note where a name is defined. Loops and macros come by many times. */
+  private site(
+    at: Pos,
+    name: string,
+    kind: Definition['kind'],
+    more: { value?: Value; params?: Array<string> } = {},
+  ): Definition {
+    const { params, value } = more
+    const plain =
+      typeof value === 'number' ||
+      typeof value === 'string' ||
+      typeof value === 'boolean'
+        ? value
+        : undefined
+    const old = this.sites.get(at)
+    if (old) {
+      if (old.value !== plain) old.value = undefined
+      return old
+    }
+    const { file, line, col, endCol } = at
+    const site = { file, line, col, endCol, name, kind, params, value: plain }
+    this.sites.set(at, site)
+    return site
+  }
+
+  private used(at: Pos, site: Definition | undefined) {
+    if (site) this.uses.set(at, site)
   }
 
   private outName(name: string): string {
@@ -509,11 +568,13 @@ class Pass {
     kind: SymbolKind,
     value: Value,
     late: boolean,
-    extra?: Pick<Sym, 'scope' | 'runs'>,
+    at?: Pos,
   ): Sym {
     const old = scope.symbols.get(name)
     if (old) throw new AsmError(`'${name}' is already defined`)
-    const sym: Sym = { kind, value, late, ...extra }
+    const site =
+      at && this.site(at, name, kind, kind === 'var' ? {} : { value })
+    const sym: Sym = { kind, value, late, site }
     scope.symbols.set(name, sym)
     return sym
   }
@@ -585,6 +646,7 @@ class Pass {
       }
       case 'multi': {
         const sym = this.scope.findMulti(e.name, e.steps)
+        this.used(e.pos, sym?.site)
         if (sym) return this.use(sym)
         const sign = (e.steps > 0 ? '+' : '-').repeat(Math.abs(e.steps))
         return this.missing(`!${e.name}${sign}`, e.pos)
@@ -664,9 +726,14 @@ class Pass {
 
   /** The symbol an expression names: `a`, `a.b`, `loop[2].b`. */
   private symbol(e: Expr): Sym | undefined {
-    if (e.k === 'id')
-      return (e.root ? this.scope.root : this.scope).find(e.name)
-    if (e.k === 'field') return this.symbol(e.object)?.scope?.own(e.name)
+    if (e.k === 'id' || e.k === 'field') {
+      const sym =
+        e.k === 'id'
+          ? (e.root ? this.scope.root : this.scope).find(e.name)
+          : this.symbol(e.object)?.scope?.own(e.name)
+      this.used(e.at, sym?.site)
+      return sym
+    }
     if (e.k === 'index') {
       const n = this.value(e.index)
       if (n === UNKNOWN) return undefined
@@ -710,6 +777,7 @@ class Pass {
       for (let s: Scope | undefined = from; s; s = s.parent) {
         const sym = s.symbols.get(target.name)
         if (!sym) continue
+        this.used(target.at, sym.site)
         if (sym.kind !== 'var')
           throw new AsmError(
             `'${target.name}' is a ${sym.kind}, so it can't be changed (use .var)`,
@@ -785,9 +853,14 @@ class Pass {
     }
     const from = e.root ? this.scope.root : this.scope
     const fn = from.callable('function', e.name)
-    if (fn) return this.callFunction(fn, args)
-    const fields = this.structs.get(e.name)
-    if (fields) {
+    if (fn) {
+      this.used(e.at, fn.site)
+      return this.callFunction(fn, args)
+    }
+    const struct = this.structs.get(e.name)
+    if (struct) {
+      const { fields } = struct
+      this.used(e.at, struct.site)
       if (args.length && args.length !== fields.length)
         throw new AsmError(
           `${e.name} has ${fields.length} fields but this gives ${args.length}`,
@@ -828,7 +901,12 @@ class Pass {
       )
     const local = new Scope(scope, undefined)
     def.params.forEach((p, i) =>
-      local.symbols.set(p, { kind: 'var', value: args[i], late: false }),
+      local.symbols.set(p, {
+        kind: 'var',
+        value: args[i],
+        late: false,
+        site: this.site(def.paramsAt[i], p, 'parameter'),
+      }),
     )
     const result = this.deeper(() => {
       this.inFunction++
@@ -860,10 +938,14 @@ class Pass {
   private hoist(body: Array<Stmt>, into: Scope) {
     let scope = into
     for (const s of body) {
-      if (s.k === 'filenamespace') scope = scope.namespace(s.name)
+      if (s.k === 'filenamespace') scope = this.namespace(s, scope)
       else if (s.k === 'file') this.hoist(s.body, scope)
-      else if (s.k === 'namespace') this.hoist(s.body, scope.namespace(s.name))
-      else if (s.k === 'struct') this.structs.set(s.name, s.fields)
+      else if (s.k === 'namespace') this.hoist(s.body, this.namespace(s, scope))
+      else if (s.k === 'struct')
+        this.structs.set(s.name, {
+          fields: s.fields,
+          site: this.site(s.at, s.name, 'struct', { params: s.fields }),
+        })
       else if (s.k === 'def') this.addCallable(s, scope)
       else if (s.k === 'pseudopc' && s.body.k === 'block')
         this.hoist(s.body.body, scope)
@@ -876,6 +958,13 @@ class Pass {
     }
   }
 
+  private namespace(s: { name: string; at: Pos }, within: Scope): Scope {
+    const scope = within.namespace(s.name)
+    const sym = within.symbols.get(s.name)
+    if (sym) sym.site ??= this.site(s.at, s.name, 'namespace')
+    return scope
+  }
+
   private addCallable(s: Extract<Stmt, { k: 'def' }>, scope: Scope) {
     const home = s.root ? scope.root : scope.home
     const key = `${s.what} ${s.name}`
@@ -886,7 +975,9 @@ class Pass {
       )
       return
     }
-    if (!old) home.callables?.set(key, { def: s, scope })
+    if (old) return
+    const site = this.site(s.at, s.name, s.what, { params: s.params })
+    home.callables?.set(key, { def: s, scope, site })
   }
 
   /** Run statements; a mistake in one doesn't stop the next. */
@@ -1009,7 +1100,7 @@ class Pass {
         for (const item of s.items) {
           const v = item.value ? this.number_(item.value) : next
           this.at(item.pos, () =>
-            this.define(this.scope, item.name, 'const', v, false),
+            this.define(this.scope, item.name, 'const', v, false, item.pos),
           )
           // Values given outright don't affect the count: {a, b=9, c} has c=1
           if (!item.value) next++
@@ -1094,12 +1185,12 @@ class Pass {
         return undefined
       }
       case 'namespace': {
-        const scope = this.scope.namespace(s.name)
+        const scope = this.namespace(s, this.scope)
         this.within(scope, () => this.body(s.body))
         return undefined
       }
       case 'filenamespace':
-        this.scope = this.scope.namespace(s.name)
+        this.scope = this.namespace(s, this.scope)
         return undefined
       case 'zp':
         return this.body(s.body)
@@ -1161,11 +1252,11 @@ class Pass {
       case 'unsupported':
         throw new AsmError(`${s.name} isn't supported yet`, s.pos)
     }
-    this.mapLine(s.pos, before, from)
+    this.mapLine(s, before, from)
     return undefined
   }
 
-  private mapLine(pos: Pos, before: Segment['current'], from: number) {
+  private mapLine({ k, pos }: Stmt, before: Segment['current'], from: number) {
     const block = this.segment.current
     if (!block) return
     const start = block === before ? from : 0
@@ -1176,6 +1267,7 @@ class Pass {
         length,
         file: pos.file,
         line: pos.line,
+        ...(k === 'instr' && { opcode: block.bytes[start] }),
       })
   }
 
@@ -1218,12 +1310,20 @@ class Pass {
     const value = this.pc
     if (label.multi) {
       const list = this.scope.multi.get(label.name) ?? []
-      list.push({ kind: 'label', value, late: block.late })
+      const site = this.site(label.at, label.name, 'label', { value })
+      list.push({ kind: 'label', value, late: block.late, site })
       this.scope.multi.set(label.name, list)
       return
     }
     const home = label.root ? this.scope.root : this.scope
-    const sym = this.define(home, label.name, 'label', value, block.late)
+    const sym = this.define(
+      home,
+      label.name,
+      'label',
+      value,
+      block.late,
+      label.at,
+    )
     if (!body) return
     this.pos = body.pos
     this.labelled(sym, body, label.name)
@@ -1279,7 +1379,9 @@ class Pass {
       s.what === 'label' && value instanceof CharValue
         ? num(value, this.host)
         : value
-    const sym = this.at(s.pos, () => this.define(home, s.name, s.what, v, late))
+    const sym = this.at(s.pos, () =>
+      this.define(home, s.name, s.what, v, late, s.at),
+    )
     if (s.body) this.labelled(sym, s.body, s.name)
   }
 
@@ -1313,6 +1415,7 @@ class Pass {
       )
     }
     const { def, scope: parent } = found
+    this.used(s.at, found.site)
     if (
       values.length > def.params.length ||
       (kind === 'macro' && values.length < def.params.length)
@@ -1330,6 +1433,7 @@ class Pass {
         value:
           i < values.length && given ? given.value : new ArgValue('none', null),
         late: i < values.length && given ? given.late : false,
+        site: this.site(def.paramsAt[i], p, 'parameter'),
       })
     })
     this.deeper(() =>
@@ -1435,6 +1539,7 @@ class Pass {
           {
             k: 'pseudo',
             name: s.name,
+            at: { ...s.pos, endCol: s.pos.col + s.name.length },
             root: false,
             args: arg.mode === 'none' ? [] : [arg],
             pos: s.pos,
@@ -1453,6 +1558,9 @@ class Pass {
         late: this.segment.open().late,
       }
       if (arg.label.multi) {
+        sym.site = this.site(arg.label.pos, arg.label.name, 'label', {
+          value: start + 1,
+        })
         const list = this.scope.multi.get(arg.label.name) ?? []
         this.scope.multi.set(arg.label.name, [...list, sym])
       } else
@@ -1463,6 +1571,7 @@ class Pass {
             'label',
             start + 1,
             sym.late,
+            arg.label?.pos,
           ),
         )
     }

@@ -252,12 +252,13 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
   }
 
   const named = (start: Pos, root: boolean): Expr => {
+    const at = peek()
     const name = ident()
     if (is('(') && !peek().nl) {
       const args = callArgs()
-      return { k: 'call', name, root, args, pos: span(start) }
+      return { k: 'call', name, at, root, args, pos: span(start) }
     }
-    return { k: 'id', name, root, pos: span(start) }
+    return { k: 'id', name, at, root, pos: span(start) }
   }
 
   const postfix = (from: Expr): Expr => {
@@ -270,19 +271,21 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
         const method = is('(', 2) && !peek(2).ws
         if (t.ws && (DIRECTIVES.has(peek(1).value) || !method)) return e
         next()
+        const at = peek()
         const name = ident()
         if (is('(') && !peek().nl) {
           const args = callArgs()
           e = {
             k: 'call',
             name,
+            at,
             root: false,
             object: e,
             args,
             pos: span(from.pos),
           }
         } else {
-          e = { k: 'field', object: e, name, pos: span(from.pos) }
+          e = { k: 'field', object: e, name, at, pos: span(from.pos) }
         }
         continue
       }
@@ -449,7 +452,12 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
     }
     if (t.type === 'mdef') {
       next()
-      return labelled(t, { name: t.value, root: false, multi: true })
+      return labelled(t, {
+        name: t.value,
+        at: t,
+        root: false,
+        multi: true,
+      })
     }
     if (is('{')) return stmt(t, { k: 'block', body: block() })
     if (is('*') || is('*=')) {
@@ -472,14 +480,15 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
     }
     if (peek().type !== 'id')
       throw new AsmError(`Unexpected ${describe(peek())}`, peek())
-    const name = next().value
+    const at = next()
+    const name = at.value
     if (!forced && is(':') && !peek().nl) {
       next()
-      return labelled(t, { name, root, multi: false })
+      return labelled(t, { name, at, root, multi: false })
     }
     if (is('(') && !peek().ws) {
       const args = callArgs()
-      return stmt(span(t), { k: 'macro', name, root, args })
+      return stmt(span(t), { k: 'macro', name, at, root, args })
     }
     if (!forced && !root && MNEMONICS.has(name.toLowerCase())) {
       let ext = ''
@@ -495,6 +504,7 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
       return stmt(span(t), {
         k: 'pseudo',
         name,
+        at,
         root,
         args: restOfArguments([arg]),
       })
@@ -503,7 +513,7 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
       peek().nl || (noArgument() && !is(':'))
         ? []
         : restOfArguments([operand(false)])
-    return stmt(span(t), { k: 'pseudo', name, root, args })
+    return stmt(span(t), { k: 'pseudo', name, at, root, args })
   }
 
   const restOfArguments = (args: Array<Operand>): Array<Operand> => {
@@ -560,11 +570,12 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
     return values
   }
 
-  const names = (open: string, close: string): Array<string> =>
+  const names = (open: string, close: string): Array<Token> =>
     bracketed(open, close, () => {
-      const out: Array<string> = []
+      const out: Array<Token> = []
       while (!is(close)) {
-        out.push(ident())
+        out.push(peek())
+        ident()
         if (!accept(',')) break
       }
       return out
@@ -587,7 +598,8 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
 
   const rootName = () => {
     const root = !!accept('@')
-    return { root, name: ident() }
+    const at = peek()
+    return { root, at, name: ident() }
   }
 
   /** The statement a .if or loop controls: a block, or whatever comes next. */
@@ -628,15 +640,23 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
       case 'var':
       case 'const':
       case 'label': {
-        const { root, name: id } = rootName()
+        const { root, at, name: id } = rootName()
         // `.var x` alone starts out as null
         const value: Expr =
           name === 'var' && !is('=')
-            ? { k: 'id', name: 'null', root: false, pos: tokens[i - 1] }
+            ? { k: 'id', name: 'null', at, root: false, pos: at }
             : (expect('='), expression())
         const body =
           name === 'label' && is('{') && !peek().nl ? statement() : undefined
-        return make({ k: 'symbol', what: name, name: id, root, value, body })
+        return make({
+          k: 'symbol',
+          what: name,
+          name: id,
+          at,
+          root,
+          value,
+          body,
+        })
       }
       case 'eval':
         return make({ k: 'eval', value: expression() })
@@ -654,7 +674,12 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
         return make({ k: 'enum', items })
       }
       case 'struct':
-        return make({ k: 'struct', name: ident(), fields: names('{', '}') })
+        return make({
+          k: 'struct',
+          at: peek(),
+          name: ident(),
+          fields: names('{', '}').map((t) => t.value),
+        })
       case 'if': {
         const test = bracketed('(', ')', expression)
         const yes = controlled('.if')
@@ -674,6 +699,7 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
             const at = peek()
             if (isWord('var') || isWord('const')) next()
             if (peek(1).type === 'op' && peek(1).value === '=') {
+              const nameAt = peek()
               const id = ident()
               next()
               init.push(
@@ -681,6 +707,7 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
                   k: 'symbol',
                   what: 'var',
                   name: id,
+                  at: nameAt,
                   root: false,
                   value: expression(),
                 }),
@@ -691,6 +718,7 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
                 stmt(span(at), {
                   k: 'symbol',
                   what: 'var',
+                  at: pos,
                   name: ident(),
                   root: false,
                   value: { k: 'num', value: 0, pos },
@@ -723,22 +751,25 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
           k: 'def',
           what: name,
           ...id,
-          params: args,
+          params: args.map((t) => t.value),
+          paramsAt: args,
           body: block(),
         })
       }
       case 'pseudocommand': {
         const id = rootName()
-        const args: Array<string> = []
+        const args: Array<Token> = []
         while (!is('{')) {
-          args.push(ident())
+          args.push(peek())
+          ident()
           if (!accept(':')) break
         }
         return make({
           k: 'def',
           what: name,
           ...id,
-          params: args,
+          params: args.map((t) => t.value),
+          paramsAt: args,
           body: block(),
         })
       }
@@ -789,9 +820,14 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
         return make({ k: 'pseudopc', value, body: controlled('.pseudopc') })
       }
       case 'namespace':
-        return make({ k: 'namespace', name: ident(), body: block() })
+        return make({
+          k: 'namespace',
+          at: peek(),
+          name: ident(),
+          body: block(),
+        })
       case 'filenamespace':
-        return make({ k: 'filenamespace', name: ident() })
+        return make({ k: 'filenamespace', at: peek(), name: ident() })
       case 'zp':
         return make({ k: 'zp', body: block() })
       case 'define': {

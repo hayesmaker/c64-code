@@ -25,8 +25,9 @@ Choices made along the way, open to change:
 
 1. **Edit, assemble, run** (done): projects, files, editor, problems list,
    memory map, C64 panel, the assembler itself.
-2. **Code intelligence**: opcode help with cycle counts, go to label, find
-   uses, rename, macro and function hints. (Basic completion is in already.)
+2. **Code intelligence** (done): opcode help with cycle counts, go to label,
+   find uses, help on names with their value and comment, completion that fits
+   the place. Not done: renaming a name everywhere.
 3. **C64-Pad assets**: import a `.c64pad` project; its sprites, charsets and
    maps become files the code can use, and update when imported again.
 4. **Debugger**: breakpoints in the margin, step, registers, memory view. The

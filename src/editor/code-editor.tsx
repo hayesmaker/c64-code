@@ -24,7 +24,11 @@ import {
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
 import { lintGutter, setDiagnostics } from '@codemirror/lint'
 import { completions, kickAssembler } from './asm-language'
-import type { AsmSymbol, Diagnostic } from '@/asm/types'
+import { helpTooltips } from './help-tooltip'
+import type { Command } from '@codemirror/view'
+import type { Diagnostic } from '@/asm/types'
+import type { Known } from './asm-language'
+import type { Help, Place } from './code-index'
 
 const theme = EditorView.theme({
   '&': { height: '100%', fontSize: '14px', backgroundColor: 'transparent' },
@@ -76,19 +80,29 @@ export interface Jump {
   id: number
 }
 
+/** What the editor can ask and do about the names in the code. */
+export interface Names {
+  known: Known
+  help: (at: Place) => Help | undefined
+  goToDefinition: (at: Place) => void
+  findUses: (at: Place) => void
+  /** Back to where the last jump left from. */
+  goBack: () => void
+}
+
 /** The code of one project's text files. Each file keeps its own undo history. */
 export function CodeEditor({
   path,
   text,
   diagnostics,
-  symbols,
+  names,
   jump,
   onChange,
 }: {
   path: string
   text: string
   diagnostics: Array<Diagnostic>
-  symbols: Array<AsmSymbol>
+  names: Names
   jump: Jump | null
   onChange: (path: string, text: string) => void
 }) {
@@ -96,11 +110,28 @@ export function CodeEditor({
   const view = useRef<EditorView | null>(null)
   const states = useRef(new Map<string, { state: EditorState; top: number }>())
   const shown = useRef(path)
-  const latest = useRef({ onChange, symbols })
-  latest.current = { onChange, symbols }
+  const latest = useRef({ onChange, names })
+  latest.current = { onChange, names }
 
-  const create = useRef((file: string, doc: string) =>
-    EditorState.create({
+  const create = useRef((file: string, doc: string) => {
+    const at = (v: EditorView, pos = v.state.selection.main.head): Place => {
+      const line = v.state.doc.lineAt(pos)
+      return { file, line: line.number, col: pos - line.from + 1 }
+    }
+    const ask =
+      (what: 'goToDefinition' | 'findUses'): Command =>
+      (v) => {
+        latest.current.names[what](at(v))
+        return true
+      }
+    const goBack: Command = () => {
+      latest.current.names.goBack()
+      return true
+    }
+    const help = helpTooltips((line, col) =>
+      latest.current.names.help({ file, line, col }),
+    )
+    return EditorState.create({
       doc,
       extensions: [
         lineNumbers(),
@@ -113,11 +144,27 @@ export function CodeEditor({
         closeBrackets(),
         highlightSelectionMatches(),
         autocompletion({
-          override: [completions(() => latest.current.symbols)],
+          override: [completions(() => latest.current.names.known)],
         }),
         indentUnit.of('    '),
         new Compartment().of(EditorState.tabSize.of(4)),
+        help.extension,
+        EditorView.domEventHandlers({
+          mousedown: (e, v) => {
+            if (e.button !== 0 || !(e.ctrlKey || e.metaKey)) return false
+            const pos = v.posAtCoords({ x: e.clientX, y: e.clientY })
+            if (pos === null) return false
+            e.preventDefault()
+            latest.current.names.goToDefinition(at(v, pos))
+            return true
+          },
+        }),
         keymap.of([
+          { key: 'F1', run: help.open },
+          { key: 'Escape', run: help.close },
+          { key: 'F12', run: ask('goToDefinition') },
+          { key: 'Shift-F12', run: ask('findUses') },
+          { key: 'Alt-ArrowLeft', mac: 'Ctrl--', run: goBack },
           ...closeBracketsKeymap,
           ...completionKeymap,
           ...searchKeymap,
@@ -134,8 +181,8 @@ export function CodeEditor({
             latest.current.onChange(file, u.state.doc.toString())
         }),
       ],
-    }),
-  )
+    })
+  })
 
   // One view for the page's life; files swap their states in and out of it.
   useEffect(() => {

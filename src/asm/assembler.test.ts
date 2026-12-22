@@ -158,9 +158,9 @@ describe('results', () => {
   it('knows which line made which bytes', () => {
     const r = run('*=$1000\n nop\n lda #1\n .pseudopc $c000 {\n rts\n }\n')
     expect(r.lines).toEqual([
-      { address: 0x1000, length: 1, file: 'main.asm', line: 2 },
-      { address: 0x1001, length: 2, file: 'main.asm', line: 3 },
-      { address: 0xc000, length: 1, file: 'main.asm', line: 5 },
+      { address: 0x1000, length: 1, file: 'main.asm', line: 2, opcode: 0xea },
+      { address: 0x1001, length: 2, file: 'main.asm', line: 3, opcode: 0xa9 },
+      { address: 0xc000, length: 1, file: 'main.asm', line: 5, opcode: 0x60 },
     ])
   })
 

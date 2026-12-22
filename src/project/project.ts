@@ -110,7 +110,10 @@ export function renameProject(p: Project, name: string): Project {
   return name === p.name ? p : { ...p, name }
 }
 
-export function findFile(p: Project, path: string): ProjectFile | undefined {
+export function findFile(
+  p: Pick<Project, 'files'>,
+  path: string,
+): ProjectFile | undefined {
   return p.files.find((f) => f.path === path)
 }
 
