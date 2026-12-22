@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { C64Headless } from 'c64-ready/headless'
+import type { Core } from '@/debug/machine'
+import type { SoundSource } from '@/debug/sound-guard'
 
 /** For tests: a C64 (c64-ready, without a screen) running a PRG. */
 export interface TestC64 {
@@ -8,20 +10,30 @@ export interface TestC64 {
   frames: (n: number) => void
   /** Hold a joystick port 2 direction (1 up, 2 down, 4 left, 8 right). */
   joystick: (direction: number, held: boolean) => void
+  /** The emulator core itself, for the debugger. */
+  core: Core
   /** The 320 × 200 screen (no border), as 0xBBGGRR per pixel. */
   screen: () => Uint32Array
 }
 
-interface Emulator {
+interface Emulator extends SoundSource {
   ramRead: (address: number) => number
   ramWrite: (address: number, value: number) => void
   joystickPush: (port: number, direction: number) => void
   joystickRelease: (port: number, direction: number) => void
+  wasm: { exports: Core }
   getFrameBuffer: () => { width: number; height: number; data: Uint8Array }
 }
 
 /** Start a PRG as a user would, and let it run for a few seconds. */
-export async function runPrg(prg: Uint8Array): Promise<TestC64> {
+export async function runPrg(
+  prg: Uint8Array,
+  /**
+   * For the debugger: called just before RUN, and then nothing runs until
+   * `core` is told to. (`frames` would carry on past breakpoints.)
+   */
+  debug?: (core: Core, emulator: SoundSource) => void,
+): Promise<TestC64> {
   // Node's fetch can't read files: hand the WASM over as a data: URL.
   const wasm = readFileSync('node_modules/c64-ready/public/c64.wasm')
   const c64 = new C64Headless(
@@ -39,9 +51,11 @@ export async function runPrg(prg: Uint8Array): Promise<TestC64> {
     emulator.ramWrite(0x277 + i, ch.charCodeAt(0)),
   )
   emulator.ramWrite(0xc6, 4)
-  frames(150)
+  if (debug) debug(emulator.wasm.exports, emulator)
+  else frames(150)
   return {
     ramRead: (address) => emulator.ramRead(address),
+    core: emulator.wasm.exports,
     frames,
     joystick: (direction, held) =>
       held

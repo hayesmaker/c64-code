@@ -37,22 +37,58 @@ export class ProjectError extends Error {
 
 export const isText = (f: ProjectFile): f is TextFile => 'text' in f
 
-const STARTER = `// Border colours: press Run (Ctrl+Enter) to see it on the C64.
+const STARTER = `// Rainbow text: press Run (Ctrl+Enter) to see it on the C64.
 
 BasicUpstart2(start)
 
-.const BORDER = $d020
-.const RASTER = $d012
+.const MIDDLE = 12 * 40 + 10            // row 12, column 10
+.const SCREEN = $0400 + MIDDLE
+.const COLOURS = $d800 + MIDDLE
 
 * = $1000 "Main"
 
 start:
-    sei
+    sei                     // no interrupts: they'd upset the timing
+    jsr $e544               // clear the screen (a KERNAL routine)
+    lda #BLACK
+    sta $d020               // border
+    sta $d021               // background
+
+    ldx #19
+print:
+    lda message,x
+    sta SCREEN,x
+    dex
+    bpl print
+
 loop:
-    lda RASTER          // the line being drawn...
-    and #$07
-    sta BORDER          // ...picks the border's colour
+    lda $d012               // the line being drawn
+    cmp #251                // wait for the one under the picture,
+    bne loop                // so this happens once a frame
+
+    inc frame
+    lda frame
+    lsr                     // a new colour every 4 frames
+    lsr
+    tay
+    ldx #19
+paint:
+    tya
+    and #7
+    tay
+    lda rainbow,y
+    sta COLOURS,x
+    iny
+    dex
+    bpl paint
     jmp loop
+
+frame:
+    .byte 0
+message:
+    .text "hello from c64-code!"
+rainbow:
+    .byte RED, ORANGE, YELLOW, GREEN, CYAN, LIGHT_BLUE, PURPLE, WHITE
 `
 
 export function createProject({

@@ -19,7 +19,7 @@ const MUTED = 'text-muted-foreground'
 export function helpContent(help: Help): HTMLElement {
   const box = el('div', 'max-w-md px-3 py-2 text-sm')
   box.setAttribute('aria-label', 'Help')
-  if (help.k === 'name') describeName(box, help.definition, help.comment)
+  if (help.k === 'name') describeName(box, help)
   else describeOpcode(box, help)
   return box
 }
@@ -84,7 +84,10 @@ function describeOpcode(
     )
 }
 
-function describeName(box: HTMLElement, d: Definition, comment: string) {
+function describeName(
+  box: HTMLElement,
+  { definition: d, comment, now }: Extract<Help, { k: 'name' }>,
+) {
   const title = el('div')
   title.append(
     el('span', MUTED, `${d.kind} `),
@@ -93,6 +96,8 @@ function describeName(box: HTMLElement, d: Definition, comment: string) {
   if (d.value !== undefined)
     title.append(el('span', 'font-mono', ` = ${show(d.value)}`))
   box.append(title)
+  if (now !== undefined)
+    box.append(el('div', 'font-mono text-primary', `now holds ${show(now)}`))
   if (comment) box.append(el('div', 'mt-1 whitespace-pre-wrap', comment))
   box.append(
     el('div', `mt-1 font-mono text-xs ${MUTED}`, `${d.file}:${d.line}`),

@@ -15,7 +15,13 @@ export interface Place {
 
 export type Help =
   | { k: 'opcode'; help: OpcodeHelp; used: ReadonlySet<number> }
-  | { k: 'name'; definition: Definition; comment: string }
+  | {
+      k: 'name'
+      definition: Definition
+      comment: string
+      /** What's in memory there, while the program is stopped. */
+      now?: number
+    }
 
 type Files = Pick<Project, 'files'>
 

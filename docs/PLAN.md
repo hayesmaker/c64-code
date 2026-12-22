@@ -30,10 +30,10 @@ Choices made along the way, open to change:
    the place. Not done: renaming a name everywhere.
 3. **C64-Pad assets**: import a `.c64pad` project; its sprites, charsets and
    maps become files the code can use, and update when imported again.
-4. **Debugger**: breakpoints in the margin, step, registers, memory view. The
-   emulator core already has program, memory and raster breakpoints and
-   stepping; c64-ready's player has no methods for them, so we call the core
-   directly.
+4. **Debugger** (done): breakpoints in the margin, pause, step over, into and
+   out, registers, the next instructions, memory. See
+   [debugger.md](debugger.md). Not done: stopping when memory changes, and
+   changing registers or memory.
 5. **Ports**: to be planned when the web version is right.
 
 Assembler gaps are listed in [assembler.md](assembler.md).

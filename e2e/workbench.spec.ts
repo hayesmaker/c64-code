@@ -202,3 +202,96 @@ test('Enter after a finished word starts a new line', async ({ page }) => {
     '    nop',
   ])
 })
+
+const COUNTER = `BasicUpstart2(start)
+* = $1000
+start:
+    sei
+loop:
+    ldx #5
+    jsr count
+    stx $0400
+    jmp loop
+count:
+    inc total
+    inx
+    rts
+total: .byte 0
+`
+
+test('breakpoints stop the program, and it can be stepped', async ({
+  page,
+}) => {
+  await createProject(page, 'Debug')
+  await replaceCode(page, COUNTER)
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+  // On a label: it goes to the instruction below.
+  await page.waitForTimeout(500)
+  await page.locator('.cm-breakpoints .cm-gutterElement:visible').nth(5).click()
+  await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Run' }).click()
+
+  const line = page.locator('.cm-stopped')
+  await expect(line).toHaveText('    ldx #5', { timeout: 20_000 })
+  await page.keyboard.press('F10')
+  await expect(line).toHaveText('    jsr count')
+  const registers = page.getByLabel('Registers', { exact: true })
+  await expect(registers).toContainText('X05')
+
+  await page.keyboard.press('F10')
+  await expect(line).toHaveText('    stx $0400')
+  await expect(registers).toContainText('X06')
+
+  await page.getByLabel('Address or name').fill('total')
+  await page.keyboard.press('Enter')
+  const first = page.getByLabel('Memory contents').getByRole('cell').first()
+  await expect(first).toHaveText('01')
+
+  // Round again, and this time into the subroutine and out
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(line).toHaveText('    ldx #5')
+  await page.keyboard.press('F10')
+  await expect(line).toHaveText('    jsr count')
+  await page.keyboard.press('F11')
+  await expect(line).toHaveText('    inc total')
+  await page.keyboard.press('F11')
+  await expect(line).toHaveText('    inx')
+  await expect(first).toHaveText('02')
+  await page.keyboard.press('Shift+F11')
+  await expect(line).toHaveText('    stx $0400')
+
+  // Without the breakpoint it runs on, until paused.
+  await page.locator('.cm-breakpoint:visible').click()
+  await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(0)
+  await page.keyboard.press('F5')
+  await expect(line).toHaveCount(0)
+  await expect(page.getByRole('toolbar').getByRole('status')).toHaveText(
+    'Running',
+  )
+  await page.getByRole('button', { name: 'Pause' }).click()
+  await expect(line).toHaveCount(1)
+})
+
+test('breakpoints move with their line and survive a reload', async ({
+  page,
+}) => {
+  await createProject(page, 'Moves')
+  await replaceCode(page, COUNTER)
+  await page.waitForTimeout(500)
+  await page.keyboard.press('ControlOrMeta+Home')
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('F9')
+  await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(1)
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('Enter')
+  const saved = () =>
+    page.evaluate(() =>
+      Object.entries(localStorage)
+        .filter(([k]) => k.startsWith('c64-code:breakpoints:'))
+        .map(([, v]) => JSON.parse(v) as unknown),
+    )
+  await expect.poll(saved).toEqual([{ 'main.asm': [8] }])
+  await page.waitForTimeout(800) // the autosave
+  await page.reload()
+  await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(1)
+})

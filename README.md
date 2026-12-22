@@ -30,6 +30,9 @@ In the editor:
 | Shift+F12                  | Find a name's uses                               |
 | Alt+Left (Ctrl+- on a Mac) | Back                                             |
 | F1, or point at a word     | Help on an instruction or name                   |
+| F9, or click the margin    | Breakpoint on or off                             |
+| F5                         | Run; then pause and continue                     |
+| F10 / F11 / Shift+F11      | When stopped: step over, into, out               |
 
 ## Develop
 

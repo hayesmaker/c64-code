@@ -10,6 +10,22 @@ describe('buildProject', () => {
     expect(r.program?.name).toBe('main.prg')
   })
 
+  it('gives a new project something that is plainly running', async () => {
+    const r = buildProject(createProject({ name: 'New' }))
+    const c64 = await runPrg(r.program?.bytes ?? new Uint8Array())
+    const looks = new Set<string>()
+    for (let i = 0; i < 40; i++) {
+      c64.frames(1)
+      looks.add(c64.screen().join())
+    }
+    expect(looks.size).toBeGreaterThan(5)
+    // "hello" in screen codes, in the middle
+    const at = 0x0400 + 12 * 40 + 10
+    expect([0, 1, 2, 3, 4].map((i) => c64.ramRead(at + i))).toEqual([
+      8, 5, 12, 12, 15,
+    ])
+  }, 30_000)
+
   it('takes the program from .file when that is where it goes', () => {
     const r = buildProject({
       main: 'main.asm',

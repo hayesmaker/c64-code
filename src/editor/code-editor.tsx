@@ -24,6 +24,7 @@ import {
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
 import { lintGutter, setDiagnostics } from '@codemirror/lint'
 import { completions, kickAssembler } from './asm-language'
+import { breakpointGutter, showBreakpoints, showStopped } from './breakpoints'
 import { helpTooltips } from './help-tooltip'
 import type { Command } from '@codemirror/view'
 import type { Diagnostic } from '@/asm/types'
@@ -76,6 +77,8 @@ export interface Jump {
   path: string
   line: number
   col: number
+  /** Leave the keyboard where it is. */
+  quiet?: boolean
   /** Changes each time, so jumping to the same place twice works. */
   id: number
 }
@@ -90,12 +93,25 @@ export interface Names {
   goBack: () => void
 }
 
+/** Where this file stops the program, and has stopped it. */
+export interface Stops {
+  lines: Array<number>
+  /** Whether a line has an instruction to stop at. */
+  live: (line: number) => boolean
+  /** Line the C64 is stopped at. */
+  at: number | null
+  onToggle: (file: string, line: number) => void
+  /** Editing moved them. */
+  onMove: (file: string, lines: Array<number>) => void
+}
+
 /** The code of one project's text files. Each file keeps its own undo history. */
 export function CodeEditor({
   path,
   text,
   diagnostics,
   names,
+  stops,
   jump,
   onChange,
 }: {
@@ -103,6 +119,7 @@ export function CodeEditor({
   text: string
   diagnostics: Array<Diagnostic>
   names: Names
+  stops: Stops
   jump: Jump | null
   onChange: (path: string, text: string) => void
 }) {
@@ -110,8 +127,8 @@ export function CodeEditor({
   const view = useRef<EditorView | null>(null)
   const states = useRef(new Map<string, { state: EditorState; top: number }>())
   const shown = useRef(path)
-  const latest = useRef({ onChange, names })
-  latest.current = { onChange, names }
+  const latest = useRef({ onChange, names, stops })
+  latest.current = { onChange, names, stops }
 
   const create = useRef((file: string, doc: string) => {
     const at = (v: EditorView, pos = v.state.selection.main.head): Place => {
@@ -134,6 +151,10 @@ export function CodeEditor({
     return EditorState.create({
       doc,
       extensions: [
+        breakpointGutter(
+          (line) => latest.current.stops.onToggle(file, line),
+          (lines) => latest.current.stops.onMove(file, lines),
+        ),
         lineNumbers(),
         lintGutter(),
         highlightActiveLine(),
@@ -162,6 +183,13 @@ export function CodeEditor({
         keymap.of([
           { key: 'F1', run: help.open },
           { key: 'Escape', run: help.close },
+          {
+            key: 'F9',
+            run: (v) => {
+              latest.current.stops.onToggle(file, at(v).line)
+              return true
+            },
+          },
           { key: 'F12', run: ask('goToDefinition') },
           { key: 'Shift-F12', run: ask('findUses') },
           { key: 'Alt-ArrowLeft', mac: 'Ctrl--', run: goBack },
@@ -235,6 +263,14 @@ export function CodeEditor({
     v.dispatch(setDiagnostics(v.state, own))
   }, [diagnostics, path])
 
+  const { lines: stopLines, live, at: stoppedAt } = stops
+  useEffect(() => {
+    if (view.current) showBreakpoints(view.current, stopLines, live)
+  }, [stopLines, live, path])
+  useEffect(() => {
+    if (view.current) showStopped(view.current, stoppedAt)
+  }, [stoppedAt, path])
+
   useEffect(() => {
     const v = view.current
     if (!v || !jump || jump.path !== path || shown.current !== path) return
@@ -242,9 +278,12 @@ export function CodeEditor({
     const at = Math.min(line.from + jump.col - 1, line.to)
     v.dispatch({
       selection: { anchor: at },
-      effects: EditorView.scrollIntoView(at, { y: 'center' }),
+      effects: EditorView.scrollIntoView(at, {
+        y: jump.quiet ? 'nearest' : 'center',
+        yMargin: 60,
+      }),
     })
-    v.focus()
+    if (!jump.quiet) v.focus()
   }, [jump, path])
 
   return <div ref={host} className="h-full min-h-0 overflow-hidden" />

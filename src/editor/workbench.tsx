@@ -1,4 +1,12 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Download, FilePlus2, FileUp, Play, X } from 'lucide-react'
 import { runnable } from '@/asm/build'
 import {
@@ -14,6 +22,8 @@ import {
   setMain,
   setText,
 } from '@/project/project'
+import { SourceMap, toggle } from '@/debug/source-map'
+import { useStoredBreakpoints } from '@/debug/use-breakpoints'
 import { exportZip } from '@/project/archive'
 import { useCurrentProject } from '@/storage/use-current-project'
 import { readFiles } from '@/platform/read-files'
@@ -40,7 +50,9 @@ import { useBuild } from './use-build'
 import type { Known } from './asm-language'
 import type { BuildTab, Uses } from './build-panel'
 import type { Jump } from './code-editor'
-import type { Place } from './code-index'
+import type { Help, Place } from './code-index'
+import type { AsmSymbol } from '@/asm/types'
+import type { Machine } from '@/debug/machine'
 import type { Project } from '@/project/project'
 
 const EmulatorPanel = lazy(() =>
@@ -48,6 +60,23 @@ const EmulatorPanel = lazy(() =>
     default: m.EmulatorPanel,
   })),
 )
+
+const NO_LINES: Array<number> = []
+
+function sameFiles(a: Project['files'], b: Project['files']): boolean {
+  if (a === b) return true
+  const now = new Map(b.map((f) => [f.path, f]))
+  return (
+    a.length === b.length &&
+    a.every((f) => {
+      const g = now.get(f.path)
+      if (!g) return false
+      return isText(f)
+        ? isText(g) && f.text === g.text
+        : !isText(g) && f.bytes === g.bytes
+    })
+  )
+}
 
 const NOTHING = { symbols: [], definitions: [], references: [], lines: [] }
 
@@ -69,7 +98,17 @@ export function Workbench() {
     prg: Uint8Array
     run: number
     note?: string
+    /** What was built, to tell if the code has changed since. */
+    files: Project['files']
+    map: SourceMap
+    symbols: Array<AsmSymbol>
+    /** Where .break is. */
+    breaks: Array<number>
   } | null>(null)
+  const machine = useRef<Machine | undefined>(undefined)
+  /** Address the C64 is stopped at. */
+  const [stoppedAt, setStoppedAt] = useState<number | null>(null)
+  const [breakpoints, setBreakpoints] = useStoredBreakpoints(project.id)
   const [buildTab, setBuildTab] = useState<BuildTab>('problems')
   const [uses, setUses] = useState<Uses | null>(null)
   /** Where jumps left from, newest last. */
@@ -120,7 +159,12 @@ export function Workbench() {
       return
     }
     const { prg, sys } = runnable(r.program.bytes)
+    setStoppedAt(null)
     setC64((c) => ({
+      files: project.files,
+      map: new SourceMap(r.lines),
+      symbols: r.symbols,
+      breaks: r.breakpoints,
       prg,
       run: (c?.run ?? 0) + 1,
       note:
@@ -129,18 +173,42 @@ export function Workbench() {
           : `There is no BASIC start line, so this runs SYS ${sys} (the first byte). Use BasicUpstart2 to choose where it starts.`,
     }))
   }
-  const latestRun = useRef(run)
-  latestRun.current = run
+  /** Keys that work wherever the cursor is. True: it was for us. */
+  const press = (e: KeyboardEvent): boolean => {
+    const m = machine.current
+    const paused = m?.status === 'paused'
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      if (!e.repeat) void run()
+      return true
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return false
+    if (e.key === 'F5' && !e.shiftKey) {
+      // A running C64 has an F5 of its own.
+      if (!paused && document.activeElement instanceof HTMLCanvasElement)
+        return false
+      if (e.repeat) return true
+      if (!c64) void run()
+      else if (paused) m.resume()
+      else m?.pause()
+      return true
+    }
+    if (!c64 || (e.key !== 'F10' && e.key !== 'F11')) return false
+    if (e.key === 'F10') m?.stepOver()
+    else if (e.shiftKey) m?.stepOut()
+    else m?.stepInto()
+    return true
+  }
+  const latestPress = useRef(press)
+  latestPress.current = press
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return
       if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
         return
+      if (!latestPress.current(e)) return
       // Capture phase: the C64 would take the key otherwise.
       e.preventDefault()
       e.stopPropagation()
-      if (!e.repeat) void latestRun.current()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -164,9 +232,62 @@ export function Workbench() {
     if (result.ok) setKnown(result)
   }, [result])
 
-  const jumpTo = ({ file: path, line, col }: Place) => {
+  const jumpTo = ({ file: path, line, col }: Place, quiet = false) => {
     open(path)
-    setJump((j) => ({ path, line, col, id: (j?.id ?? 0) + 1 }))
+    setJump((j) => ({ path, line, col, quiet, id: (j?.id ?? 0) + 1 }))
+  }
+
+  // --- Debugger ---
+
+  const codeMap = useMemo(() => new SourceMap(index.result.lines), [index])
+  const live = useCallback(
+    (line: number) => codeMap.hasCode(active, line),
+    [codeMap, active],
+  )
+  const toggleBreakpoint = (path: string, line: number) => {
+    if (breakpoints[path]?.includes(line)) {
+      setBreakpoints(toggle(breakpoints, path, line))
+      return
+    }
+    const to = codeMap.nearest(path, line)
+    if (to === undefined)
+      showToast('There’s no instruction on this line or below it to stop at')
+    else if (!breakpoints[path]?.includes(to))
+      setBreakpoints(toggle(breakpoints, path, to))
+  }
+  /** The code isn't what's running any more. */
+  const stale = useMemo(
+    () => !!c64 && !sameFiles(c64.files, project.files),
+    [c64, project.files],
+  )
+  // Lines that have moved since can't be matched with the program: keep the
+  // breakpoints it has until the next run.
+  const [stopsAt, setStopsAt] = useState<Array<number>>([])
+  useEffect(() => {
+    if (c64 && !stale)
+      setStopsAt([...c64.map.addresses(breakpoints), ...c64.breaks])
+  }, [c64, stale, breakpoints])
+  const stopped =
+    c64 && stoppedAt !== null ? c64.map.place(stoppedAt) : undefined
+  const onDebug = (m: Machine | undefined) => {
+    machine.current = m
+    const pc = m?.status === 'paused' ? m.registers().pc : null
+    setStoppedAt(pc)
+    const place = pc === null ? undefined : c64?.map.place(pc)
+    if (place && findFile(project, place.file))
+      jumpTo({ ...place, col: 1 }, true)
+  }
+  const help = (at: Place): Help | undefined => {
+    const found = index.help(project, at)
+    const m = machine.current
+    if (found?.k !== 'name' || m?.status !== 'paused') return found
+    const { kind, value } = found.definition
+    const address =
+      typeof value === 'number' &&
+      value >= 0 &&
+      value <= 0xffff &&
+      (kind === 'label' || (kind === 'const' && value > 0xff))
+    return address ? { ...found, now: m.read(value) } : found
   }
   /** Look a name up in a build of the source as it is now, if that works. */
   const lookUp = async (at: Place) => {
@@ -254,7 +375,11 @@ export function Workbench() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button size="sm" title="Run (Ctrl+Enter)" onClick={() => void run()}>
+          <Button
+            size="sm"
+            title="Run (Ctrl+Enter, or F5)"
+            onClick={() => void run()}
+          >
             <Play aria-hidden="true" className="fill-current" /> Run
           </Button>
         </header>
@@ -367,10 +492,18 @@ export function Workbench() {
                   diagnostics={diagnostics}
                   names={{
                     known,
-                    help: (at) => index.help(project, at),
+                    help,
                     goToDefinition: (at) => void goToDefinition(at),
                     findUses: (at) => void findUses(at),
                     goBack,
+                  }}
+                  stops={{
+                    lines: breakpoints[active] ?? NO_LINES,
+                    live,
+                    at: stopped?.file === active ? stopped.line : null,
+                    onToggle: toggleBreakpoint,
+                    onMove: (path, lines) =>
+                      setBreakpoints({ ...breakpoints, [path]: lines }),
                   }}
                   jump={jump}
                   onChange={(path, text) =>
@@ -394,7 +527,7 @@ export function Workbench() {
                 uses={uses}
                 tab={buildTab}
                 onTab={setBuildTab}
-                onJump={jumpTo}
+                onJump={(to) => jumpTo(to)}
               />
             </div>
           </main>
@@ -412,7 +545,14 @@ export function Workbench() {
                   <EmulatorPanel
                     prg={c64.prg}
                     run={c64.run}
-                    note={c64.note}
+                    note={
+                      stale
+                        ? 'The code has changed since this was run. Run it again (Ctrl+Enter) to match it up.'
+                        : c64.note
+                    }
+                    breakpoints={stopsAt}
+                    symbols={c64.symbols}
+                    onDebug={onDebug}
                     onRestart={() =>
                       setC64((c) => c && { ...c, run: c.run + 1 })
                     }
@@ -448,6 +588,8 @@ export function Workbench() {
           if (!change((p) => renameFile(p, from, name))) return
           const to = cleanPath(name)
           setTabs((t) => t.map((x) => (x === from ? to : x)))
+          const { [from]: moved = [], ...others } = breakpoints
+          setBreakpoints({ ...others, [to]: moved })
           if (chosen === from) setChosen(to)
         }}
       />

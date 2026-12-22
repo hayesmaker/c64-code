@@ -1,18 +1,37 @@
 import { useEffect, useRef, useState } from 'react'
 import { C64Player, CanvasRenderer } from 'c64-ready'
 import {
+  Bug,
   Gamepad2,
   Keyboard,
+  Pause,
+  Play,
   RotateCcw,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react'
+import { DebugPanel } from '@/debug/debug-panel'
+import { Machine } from '@/debug/machine'
+import { guardSound } from '@/debug/sound-guard'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import type { AsmSymbol } from '@/asm/types'
+import type { Core, Status } from '@/debug/machine'
+import type { SoundSource } from '@/debug/sound-guard'
 
 const BASE = import.meta.env.BASE_URL
 const WASM_URL = `${BASE}c64/c64.wasm`
 const WORKLET_URL = `${BASE}c64/audio-worklet-processor.js`
+
+/** What the debugger needs of c64-ready's player, which keeps it private. */
+interface Emulator extends SoundSource {
+  wasm: { exports: Core | null }
+  onFrame?: (frame: unknown) => void
+  getFrameBuffer: () => unknown
+}
+const emulatorOf = (player: C64Player) =>
+  (player as unknown as { emulator: Emulator | null }).emulator
 
 /** Resolves when the last player has been destroyed. */
 let teardown: Promise<void> = Promise.resolve()
@@ -26,6 +45,9 @@ export function EmulatorPanel({
   prg,
   run,
   note,
+  breakpoints,
+  symbols,
+  onDebug,
   onRestart,
   onClose,
 }: {
@@ -33,6 +55,12 @@ export function EmulatorPanel({
   /** Goes up by one for each run. */
   run: number
   note?: string
+  /** Addresses to stop at. */
+  breakpoints: Array<number>
+  /** Names in the program that's running. */
+  symbols: Array<AsmSymbol>
+  /** The C64 has stopped, stepped or carried on; undefined when it's gone. */
+  onDebug: (machine: Machine | undefined) => void
   onRestart: () => void
   onClose: () => void
 }) {
@@ -41,8 +69,15 @@ export function EmulatorPanel({
   const [error, setError] = useState<string | null>(null)
   const [sound, setSound] = useState(false)
   const [joystick, setJoystick] = useState(false)
-  const settings = useRef({ sound, joystick })
-  settings.current = { sound, joystick }
+  const [machine, setMachine] = useState<Machine>()
+  const [debug, setDebug] = useState<{ status: Status; version: number }>({
+    status: 'running',
+    version: 0,
+  })
+  const [debugging, setDebugging] = useState(false)
+  const paused = debug.status === 'paused'
+  const latest = useRef({ sound, joystick, breakpoints, onDebug })
+  latest.current = { sound, joystick, breakpoints, onDebug }
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -50,6 +85,40 @@ export function EmulatorPanel({
     const state = { cancelled: false }
     const stopped = () => state.cancelled
     let player: C64Player | null = null
+    let frame = 0
+    let attached: Machine | undefined
+    // The program starts before player.start() is done, and may meet a
+    // breakpoint at once: so look for the emulator itself, every frame.
+    const watch = () => {
+      frame = requestAnimationFrame(watch)
+      if (attached) {
+        attached.poll()
+        return
+      }
+      const emulator = player && emulatorOf(player)
+      const core = emulator?.wasm.exports
+      if (!core) return
+      const m = new Machine(core, (status) => {
+        setDebug((d) => ({ status, version: d.version + 1 }))
+        if (status === 'paused') {
+          // The picture as far as it's drawn
+          emulator.onFrame?.(emulator.getFrameBuffer())
+          setDebugging(true)
+        }
+        latest.current.onDebug(m)
+      })
+      m.setBreakpoints(latest.current.breakpoints)
+      guardSound(
+        emulator,
+        core,
+        () => m.armed,
+        () => player?.audio.sampleRate || 44100,
+      )
+      attached = m
+      setMachine(m)
+      latest.current.onDebug(m)
+    }
+    frame = requestAnimationFrame(watch)
     // Start on the next tick: React StrictMode (dev) mounts, unmounts and
     // remounts at once, and two players on one canvas freeze each other.
     // Each start also waits for the previous player to be torn down.
@@ -75,8 +144,8 @@ export function EmulatorPanel({
           await player.start()
           if (stopped()) return
           playerRef.current = player
-          player.setInputMode(settings.current.joystick ? 'mixed' : 'keyboard')
-          player.audio.setMuted(!settings.current.sound)
+          player.setInputMode(latest.current.joystick ? 'mixed' : 'keyboard')
+          player.audio.setMuted(!latest.current.sound)
         } catch (e) {
           if (stopped()) return
           renderer.setError(String(e))
@@ -89,10 +158,20 @@ export function EmulatorPanel({
       state.cancelled = true
       playerRef.current = null
       clearTimeout(timer)
+      cancelAnimationFrame(frame)
+      setMachine(undefined)
+      setDebug((d) => ({ status: 'running', version: d.version + 1 }))
+      latest.current.onDebug(undefined)
       const p = player
       if (p) teardown = teardown.then(() => p.destroy()).catch(() => undefined)
     }
   }, [prg, run])
+
+  useEffect(() => machine?.setBreakpoints(breakpoints), [machine, breakpoints])
+
+  useEffect(() => {
+    playerRef.current?.audio.setMuted(!sound)
+  }, [sound])
 
   return (
     <section
@@ -101,6 +180,30 @@ export function EmulatorPanel({
     >
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-rule-soft px-2">
         <span className="flex-1 truncate text-sm font-medium">C64</span>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={paused ? 'Continue (F5)' : 'Pause (F5 in the code)'}
+          aria-label={paused ? 'Continue' : 'Pause'}
+          disabled={!machine}
+          onClick={() => {
+            if (paused) machine?.resume()
+            else machine?.pause()
+            if (paused) canvasRef.current?.focus()
+          }}
+        >
+          {paused ? <Play /> : <Pause />}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title="Registers and memory"
+          aria-label="Registers and memory"
+          aria-pressed={debugging}
+          onClick={() => setDebugging(!debugging)}
+        >
+          <Bug />
+        </Button>
         <Button
           variant="ghost"
           size="icon-sm"
@@ -126,7 +229,6 @@ export function EmulatorPanel({
           aria-label="Sound"
           aria-pressed={sound}
           onClick={() => {
-            playerRef.current?.audio.setMuted(sound)
             setSound(!sound)
             canvasRef.current?.focus()
           }}
@@ -152,15 +254,28 @@ export function EmulatorPanel({
           <X />
         </Button>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col items-center bg-black/90 p-2">
+      <div
+        className={cn(
+          'flex min-h-0 flex-col items-center bg-black/90 p-2',
+          debugging ? 'max-h-[45%] shrink-0' : 'flex-1',
+        )}
+      >
         <canvas
           ref={canvasRef}
           tabIndex={0}
           aria-label="C64 screen"
-          className="max-h-full w-full object-contain outline-none [image-rendering:pixelated] focus-visible:ring-2 focus-visible:ring-ring"
+          className="min-h-0 w-full object-contain outline-none [image-rendering:pixelated] focus-visible:ring-2 focus-visible:ring-ring"
           onPointerDown={(e) => e.currentTarget.focus()}
         />
       </div>
+      {debugging && machine && (
+        <DebugPanel
+          machine={machine}
+          status={debug.status}
+          version={debug.version}
+          symbols={symbols}
+        />
+      )}
       {(error ?? note) && (
         <p
           className={
