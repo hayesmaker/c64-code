@@ -79,6 +79,8 @@ export interface AssembleOptions {
   defines?: Array<string>
   /** Folders searched after the source file's own, like -libdir. */
   libDirs?: Array<string>
+  /** What `cmdLineVars` holds, like KickAssembler's :NAME=value. */
+  vars?: Record<string, string>
 }
 
 export interface AssembleResult {

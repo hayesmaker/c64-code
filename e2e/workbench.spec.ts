@@ -351,3 +351,49 @@ test('a C64-Pad project becomes files, and adding it again updates them', async 
   await update.getByRole('button', { name: 'Update 1' }).click()
   await expect(editor(page)).toContainText('ships_mc1 = 5')
 })
+
+test('build options reach the assembler, and mistakes in them are explained', async ({
+  page,
+}) => {
+  await createProject(page, 'Options')
+  await replaceCode(
+    page,
+    '* = $1000\n#if DEBUG\n    lda missing\n#endif\n    rts\n',
+  )
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+  await page.getByRole('button', { name: 'Build options' }).click()
+  const box = page.getByRole('dialog', { name: 'Build options' })
+  await box.getByRole('textbox').fill('-debugg')
+  await box.getByRole('button', { name: 'Save' }).click()
+  await expect(box.getByRole('alert')).toContainText('-debugg isn’t an option')
+  await box.getByRole('textbox').fill('-define DEBUG')
+  await box.getByRole('button', { name: 'Save' }).click()
+  await expect(
+    page.getByRole('button', { name: /Can't find 'missing'/ }),
+  ).toBeVisible()
+})
+
+test('a big project starts with only the folder in use open', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.getByLabel('Import files').setInputFiles(
+    ['main.asm', ...Array.from({ length: 70 }, (_, i) => `other${i}.asm`)].map(
+      (name) => ({
+        name,
+        mimeType: '',
+        buffer: Buffer.from('* = $1000\n rts\n'),
+      }),
+    ),
+  )
+  await page.getByRole('button', { name: 'New file' }).click()
+  await page.getByLabel('File name').fill('lib/a.asm')
+  await page.getByRole('button', { name: 'Create' }).click()
+  const files = page.getByRole('navigation', { name: 'Files' })
+  const folder = files.getByRole('button', { name: 'lib/', exact: true })
+  await expect(folder).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('tab', { name: 'main.asm' }).click()
+  await expect(folder).toHaveAttribute('aria-expanded', 'false')
+  await folder.click()
+  await expect(files.getByTitle('lib/a.asm')).toBeVisible()
+})

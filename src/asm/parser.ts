@@ -335,7 +335,7 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
     let label: Operand['label']
     if (labels) {
       const t = peek()
-      if (t.type === 'id' && is(':', 1)) {
+      if (t.type === 'id' && is(':', 1) && !peek(1).nl) {
         next()
         next()
         label = { name: t.value, multi: false, pos: t }

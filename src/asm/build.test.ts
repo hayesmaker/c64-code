@@ -1,5 +1,6 @@
+import { parseBuildOptions } from '@/project/build-options'
 import { describe, expect, it } from 'vitest'
-import { buildProject, runnable } from './build'
+import { buildProject, canStart, runnable } from './build'
 import { runPrg } from '@/emulator/run-prg'
 import { createProject } from '@/project/project'
 
@@ -49,6 +50,19 @@ describe('runnable', () => {
     expect(runnable(prg)).toEqual({ prg })
   })
 
+  it('knows what RUN can’t start', () => {
+    const at = (start: number, ...bytes: Array<number>) =>
+      Uint8Array.of(start & 255, start >> 8, ...bytes)
+    expect(canStart(at(0x0801, 0x0b, 8))).toBe(true)
+    expect(canStart(at(0x1000, 0x60))).toBe(true)
+    // A game's memory from $0800, as in Rainbow Islands
+    expect(canStart(at(0x0800, 2, 5, 8, 11, 14, 16, 19, 21))).toBe(false)
+    expect(canStart(at(0x0805, 0x60))).toBe(false)
+    expect(canStart(at(0x0800, 0, 11, 8, 10, 0, 0x9e, 50, 48, 54, 49, 0))).toBe(
+      true,
+    )
+  })
+
   it('runs on a C64, with and without a BASIC line', async () => {
     const build = (text: string) => {
       const r = buildProject({
@@ -67,4 +81,51 @@ describe('runnable', () => {
       expect(c64.ramRead(0xc000)).toBe(0x2a)
     }
   }, 30_000)
+})
+
+describe('build options', () => {
+  const build = (options: string) =>
+    buildProject({
+      main: 'src/main.asm',
+      options,
+      files: [
+        { path: 'lib/speed.asm', text: '.byte 9' },
+        {
+          path: 'src/main.asm',
+          text: `#import "speed.asm"
+#if DEBUG
+.byte 1
+#endif
+.function opt(name, def) {
+    .if (cmdLineVars.containsKey(name)) .return cmdLineVars.get(name).asNumber()
+    .return def
+}
+.byte opt("LIVES", 3)
+`,
+        },
+      ],
+    })
+  const bytes = (options: string) => [
+    ...(build(options).prg?.subarray(2) ?? []),
+  ]
+
+  it('work as on KickAssembler’s command line', () => {
+    expect(bytes('-libdir lib')).toEqual([9, 3])
+    expect(bytes('-define DEBUG -libdir "lib" :LIVES=5')).toEqual([9, 1, 5])
+    expect(build('').ok).toBe(false)
+  })
+
+  it('may come straight from a build script, but must make sense', () => {
+    expect(
+      parseBuildOptions(
+        '-odir out -symbolfile -define A :B="x y" -vicesymbols',
+      ),
+    ).toEqual({ options: { defines: ['A'], libDirs: [], vars: { B: 'x y' } } })
+    const error = (text: string) => parseBuildOptions(text).error
+    expect(error('-define')).toMatch(/needs something after it/)
+    expect(error('-define -libdir x')).toMatch(/-define needs/)
+    expect(error('-replacefile a b')).toMatch(/isn’t an option here/)
+    expect(error(':LIVES')).toMatch(/:NAME=value/)
+    expect(error('-define "A')).toMatch(/quote/)
+  })
 })

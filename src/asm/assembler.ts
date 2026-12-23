@@ -8,6 +8,7 @@ import { Segment, basicUpstart, flatten, withLoadAddress } from './segments'
 import {
   ArgValue,
   CharValue,
+  HashValue,
   ListValue,
   SidValue,
   StructValue,
@@ -126,7 +127,7 @@ export function assemble(options: AssembleOptions): AssembleResult {
 
   let last: Pass | undefined
   for (let n = 1; n <= MAX_PASSES; n++) {
-    const pass: Pass = new Pass(n, options.main, files, load, last)
+    const pass: Pass = new Pass(n, options, files, load, last)
     pass.run(program)
     const settled = last !== undefined && last.signature === pass.signature
     // The pass before last isn't needed again: let it go.
@@ -185,6 +186,9 @@ export function joinPath(base: string, name: string): string | undefined {
 
 class Pass {
   readonly root: Scope
+  private readonly main: string
+  /** The table called cmdLineVars: programs may change it. */
+  private readonly vars = new HashValue()
   signature = ''
   fatal = false
 
@@ -230,11 +234,14 @@ class Pass {
 
   constructor(
     private readonly number: number,
-    private readonly main: string,
+    { main, vars = {} }: AssembleOptions,
     private readonly files: Files,
     private readonly loadSource: (path: string) => Array<Stmt>,
     private last: Pass | undefined,
   ) {
+    this.main = main
+    for (const [key, value] of Object.entries(vars))
+      this.vars.map.set(key, { key, value })
     this.root = new Scope(undefined, last?.root)
     this.root.callables = new Map()
     this.scope = this.root
@@ -640,6 +647,7 @@ class Pass {
       case 'id': {
         const sym = this.symbol(e)
         if (sym) return this.use(sym)
+        if (e.name === 'cmdLineVars') return this.vars
         const constant = CONSTANTS.get(e.name)
         if (constant !== undefined) return constant
         return this.missing(e.name, e.pos)

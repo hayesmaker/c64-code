@@ -1,5 +1,6 @@
 import { assemble } from './assembler'
 import { basicUpstart, withLoadAddress } from './segments'
+import { parseBuildOptions } from '@/project/build-options'
 import { isText } from '@/project/project'
 import type { AssembleResult } from './types'
 import type { ProjectFile } from '@/project/project'
@@ -7,6 +8,8 @@ import type { ProjectFile } from '@/project/project'
 export interface BuildRequest {
   main: string
   files: Array<ProjectFile>
+  /** As on KickAssembler's command line. */
+  options?: string
 }
 
 export interface BuildResult extends AssembleResult {
@@ -16,12 +19,17 @@ export interface BuildResult extends AssembleResult {
 }
 
 /** Assemble a project's files. */
-export function buildProject({ main, files }: BuildRequest): BuildResult {
+export function buildProject({
+  main,
+  files,
+  options = '',
+}: BuildRequest): BuildResult {
   const started = performance.now()
   const encoder = new TextEncoder()
   const byPath = new Map(files.map((f) => [f.path, f]))
   const read = new Map<string, Uint8Array>()
   const result = assemble({
+    ...parseBuildOptions(options).options,
     main,
     readFile: (path) => {
       const known = read.get(path)
@@ -41,6 +49,26 @@ export function buildProject({ main, files }: BuildRequest): BuildResult {
       ? { name: prgFile.name.replace(/^.*\//, ''), bytes: prgFile.bytes }
       : null
   return { ...result, program, ms: performance.now() - started }
+}
+
+/**
+ * Whether a PRG can be started at all. One that covers the place of BASIC's
+ * first line without having one can't: something else has to load it.
+ */
+export function canStart(prg: Uint8Array): boolean {
+  const start = prg[0] | (prg[1] << 8)
+  if (start >= 0x0801)
+    return start === 0x0801 || runnable(prg).sys !== undefined
+  // From below: BASIC wants a 0 at $0800, then a line that says where it ends
+  const at = (address: number) => prg.at(address - start + 2)
+  if (prg.length < 0x0805 - start + 2) return false
+  const next = (at(0x0801) ?? 0) | ((at(0x0802) ?? 0) << 8)
+  return (
+    (start > 0x0800 || at(0x0800) === 0) &&
+    next > 0x0805 &&
+    next <= 0x0900 &&
+    at(next - 1) === 0
+  )
 }
 
 /**

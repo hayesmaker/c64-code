@@ -11,7 +11,7 @@ export function useBuild(project: Project) {
   const builder = useRef<Builder | null>(null)
   const [result, setResult] = useState<BuildResult | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const { files, main } = project
+  const { files, main, options } = project
 
   useEffect(() => {
     const b = new Builder()
@@ -24,7 +24,7 @@ export function useBuild(project: Project) {
 
   const build = useCallback(async () => {
     try {
-      const r = await builder.current?.build({ files, main })
+      const r = await builder.current?.build({ files, main, options })
       if (!r || !builder.current) return null
       setResult(r)
       setError(null)
@@ -33,7 +33,7 @@ export function useBuild(project: Project) {
       setError((e as Error).message)
       return null
     }
-  }, [files, main])
+  }, [files, main, options])
 
   useEffect(() => {
     const timer = setTimeout(() => void build(), DELAY)

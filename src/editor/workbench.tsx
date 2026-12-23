@@ -7,8 +7,15 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Download, FilePlus2, FileUp, Play, X } from 'lucide-react'
-import { runnable } from '@/asm/build'
+import {
+  Download,
+  FilePlus2,
+  FileUp,
+  Play,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react'
+import { canStart, runnable } from '@/asm/build'
 import {
   addFile,
   baseName,
@@ -20,12 +27,14 @@ import {
   putFiles,
   renameFile,
   setMain,
+  setOptions,
   setText,
 } from '@/project/project'
 import { PadDialog } from '@/c64pad/pad-dialog'
 import { isPadFile, readPadFile } from '@/c64pad/pad-file'
 import { SourceMap, toggle } from '@/debug/source-map'
 import { useStoredBreakpoints } from '@/debug/use-breakpoints'
+import { parseBuildOptions } from '@/project/build-options'
 import { exportZip } from '@/project/archive'
 import { useCurrentProject } from '@/storage/use-current-project'
 import { readFiles } from '@/platform/read-files'
@@ -86,6 +95,7 @@ const NOTHING = { symbols: [], definitions: [], references: [], lines: [] }
 
 type DialogState =
   | { kind: 'new' }
+  | { kind: 'options' }
   | { kind: 'rename'; path: string }
   | { kind: 'delete'; path: string }
   | null
@@ -104,6 +114,7 @@ export function Workbench() {
     note?: string
     /** What was built, to tell if the code has changed since. */
     files: Project['files']
+    options: string | undefined
     map: SourceMap
     symbols: Array<AsmSymbol>
     /** Where .break is. */
@@ -181,10 +192,18 @@ export function Workbench() {
       showToast('There is no code to run yet')
       return
     }
+    if (!canStart(r.program.bytes)) {
+      showToast(
+        `${r.program.name} can’t be started by itself: it has no BASIC start line, and sits where one would go. Another program has to load it.`,
+        8000,
+      )
+      return
+    }
     const { prg, sys } = runnable(r.program.bytes)
     setStoppedAt(null)
     setC64((c) => ({
       files: project.files,
+      options: project.options,
       map: new SourceMap(r.lines),
       symbols: r.symbols,
       breaks: r.breakpoints,
@@ -280,8 +299,10 @@ export function Workbench() {
   }
   /** The code isn't what's running any more. */
   const stale = useMemo(
-    () => !!c64 && !sameFiles(c64.files, project.files),
-    [c64, project.files],
+    () =>
+      !!c64 &&
+      (c64.options !== project.options || !sameFiles(c64.files, project.files)),
+    [c64, project.files, project.options],
   )
   // Lines that have moved since can't be matched with the program: keep the
   // breakpoints it has until the next run.
@@ -398,6 +419,14 @@ export function Workbench() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          <Button
+            variant="outline"
+            size="sm"
+            title={project.options || 'Options for the assembler'}
+            onClick={() => setDialog({ kind: 'options' })}
+          >
+            <SlidersHorizontal aria-hidden="true" /> Build options
+          </Button>
           <Button
             size="sm"
             title="Run (Ctrl+Enter, or F5)"
@@ -612,6 +641,17 @@ export function Workbench() {
         onSubmit={(name) => {
           if (change((p) => addFile(p, name))) open(cleanPath(name))
         }}
+      />
+      <PromptDialog
+        open={dialog?.kind === 'options'}
+        onOpenChange={(o) => !o && setDialog(null)}
+        title="Build options"
+        label="As on KickAssembler’s command line"
+        placeholder="-define DEBUG -libdir lib :LIVES=5"
+        allowEmpty
+        initialValue={project.options ?? ''}
+        check={(text) => parseBuildOptions(text).error}
+        onSubmit={(text) => change((p) => setOptions(p, text))}
       />
       <PromptDialog
         open={dialog?.kind === 'rename'}

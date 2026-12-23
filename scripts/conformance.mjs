@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { availableParallelism } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { build } from 'vite'
@@ -39,7 +39,10 @@ if (!existsSync(jar)) {
   process.exit(2)
 }
 
-/** root: the folder copied for KickAssembler to work in; main: inside it. */
+/**
+ * root: the folder copied for KickAssembler to work in; main: inside it.
+ * folders: copy just these; defines, libDirs, vars: options, as in types.ts.
+ */
 const cases = readdirSync(fixtures)
   .filter((f) => f.endsWith('.asm') && !f.startsWith('_'))
   .map((f) => ({
@@ -48,8 +51,8 @@ const cases = readdirSync(fixtures)
     main: f,
     fixture: true,
   }))
-const add = (name, root, main) => {
-  if (existsSync(join(root, main))) cases.push({ name, root, main })
+const add = (name, root, main, options = {}) => {
+  if (existsSync(join(root, main))) cases.push({ name, root, main, ...options })
 }
 const examples = join(dirname(jar), 'Examples')
 if (existsSync(examples))
@@ -66,6 +69,37 @@ for (const stub of [
   'map-sprites',
 ])
   add(`c64-pad/${stub}`, join(siblings, 'c64-pad/stubs'), `${stub}.asm`)
+
+// Rainbow Islands: every program of both packages, with its build.sh's options.
+// The room and the map use files that build.sh makes, so they need one run of it.
+const rainbow = join(siblings, 'rainbow-islands-c64')
+for (const name of ['original', 'mod']) {
+  const at = `packages/${name}`
+  const program = (file, tag = '', options = {}) =>
+    add(`rainbow-${name}/${file}${tag}`, rainbow, `${at}/src/${file}.asm`, {
+      folders: [at, 'tools/kabutocrunch/src'],
+      ...options,
+    })
+  for (const island of 'ABCDEFG')
+    for (const part of 'JK') program(`islands/${island}${part}`)
+  for (const file of ['game', 'ending', 'crack/D', 'crack/at']) program(file)
+  if (name === 'original') continue
+  program('game', ' test', { defines: ['LEVEL_SELECT'] })
+  program('game', ' score', {
+    defines: ['SCORE_ZEROS'],
+    vars: { SCORE_X: '30', SCORE_Y: '60' },
+  })
+  const room = `${at}/build/prg/room`
+  if (existsSync(join(rainbow, room)))
+    program('room/SR', '', { libDirs: [room] })
+  const map = `${at}/build/prg/map`
+  if (existsSync(join(rainbow, map)))
+    for (const defines of [[], ['MAP_TEST']])
+      program('map/ZM', defines.map((d) => ` ${d}`).join(''), {
+        defines,
+        libDirs: [map, 'tools'],
+      })
+}
 
 const walk = (dir) =>
   readdirSync(dir, { withFileTypes: true })
@@ -97,9 +131,20 @@ const helpers = () =>
     .map((f) => join(fixtures, f))
 
 /** What KickAssembler makes of a program: files by name, or its complaint. */
-async function reference({ root, main, fixture }) {
+async function reference({ root, main, fixture, folders, ...options }) {
+  const { defines = [], libDirs = [], vars = {} } = options
+  const flags = [
+    ...defines.flatMap((d) => ['-define', d]),
+    ...libDirs.flatMap((d) => ['-libdir', d]),
+    ...Object.entries(vars).map(([k, v]) => `:${k}=${v}`),
+  ]
   const hash = createHash('sha256').update(readFileSync(jar)).update(main)
-  const inputs = fixture ? [join(root, main), ...helpers()] : walk(root)
+  if (flags.length) hash.update(flags.join('\n'))
+  const inputs = fixture
+    ? [join(root, main), ...helpers()]
+    : (folders ?? ['.']).flatMap((f) =>
+        existsSync(join(root, f)) ? walk(join(root, f)) : [],
+      )
   for (const f of inputs) hash.update(relative(root, f)).update(readFileSync(f))
   const work = join(cache, 'work', hash.digest('hex').slice(0, 24))
   const saved = join(work, 'reference.json')
@@ -112,7 +157,7 @@ async function reference({ root, main, fixture }) {
   const args = ['-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC', '-jar', jar]
   const { stdout, failed } = await run(
     'java',
-    [...args, main, '-odir', '../out'],
+    [...args, main, '-odir', out, ...flags],
     { cwd: src, maxBuffer: 1 << 26, timeout: 60_000 },
   ).catch((e) => ({ stdout: String(e.stdout), failed: true }))
   const files = {}
@@ -125,10 +170,13 @@ async function reference({ root, main, fixture }) {
   return result
 }
 
-function ours({ root, main }) {
+function ours({ root, main, defines, libDirs, vars }) {
   const started = performance.now()
   const result = assemble({
     main,
+    defines,
+    libDirs,
+    vars,
     readFile: (path) => {
       const full = join(root, path)
       return existsSync(full) && statSync(full).isFile()
@@ -137,7 +185,7 @@ function ours({ root, main }) {
     },
   })
   const files = Object.fromEntries(result.files.map((f) => [f.name, f.bytes]))
-  if (result.prg) files[main.replace(/\.asm$/, '.prg')] ??= result.prg
+  if (result.prg) files[basename(main).replace(/\.asm$/, '.prg')] ??= result.prg
   return { ...result, files, ms: performance.now() - started }
 }
 

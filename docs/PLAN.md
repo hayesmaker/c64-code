@@ -37,4 +37,5 @@ Choices made along the way, open to change:
    changing registers or memory.
 5. **Ports**: to be planned when the web version is right.
 
-Assembler gaps are listed in [assembler.md](assembler.md).
+What's left to do is in [TODO.md](TODO.md); assembler gaps are explained in
+[assembler.md](assembler.md).

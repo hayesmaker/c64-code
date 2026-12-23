@@ -3,6 +3,8 @@
  * a new project (or the same one, when nothing changed).
  */
 
+import { parseBuildOptions } from './build-options'
+
 export const PROJECT_VERSION = 1
 
 export interface TextFile {
@@ -23,6 +25,8 @@ export interface Project {
   name: string
   /** Path of the file that gets assembled. */
   main: string
+  /** For the assembler, as on KickAssembler's command line. */
+  options?: string
   files: Array<ProjectFile>
   createdAt: string
   updatedAt: string
@@ -95,10 +99,12 @@ export function createProject({
   name,
   files,
   main,
+  options,
 }: {
   name: string
   files?: Array<ProjectFile>
   main?: string
+  options?: string
 }): Project {
   const now = new Date().toISOString()
   const all = sortFiles(files ?? [{ path: 'main.asm', text: STARTER }])
@@ -107,6 +113,7 @@ export function createProject({
     id: crypto.randomUUID(),
     name,
     main: main ?? guessMain(all),
+    ...(options && { options }),
     files: all,
     createdAt: now,
     updatedAt: now,
@@ -164,6 +171,14 @@ export function setText(p: Project, path: string, text: string): Project {
 
 export function setMain(p: Project, path: string): Project {
   return path === p.main || !findFile(p, path) ? p : { ...p, main: path }
+}
+
+/** Set the assembler's options; throws if they can't be used. */
+export function setOptions(p: Project, options: string): Project {
+  const text = options.trim()
+  const { error } = parseBuildOptions(text)
+  if (error) throw new ProjectError(error)
+  return text === (p.options ?? '') ? p : { ...p, options: text }
 }
 
 /** Tidy a path someone typed; throws if it can't be used. */

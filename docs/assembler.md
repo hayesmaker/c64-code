@@ -20,6 +20,19 @@ pass before, until nothing moves. A value that rests on a label further down is
 marked `late`; instructions using one take the absolute form even if it turns
 out to be in the zero page, as in KickAssembler. `.zp { }` lifts that.
 
+## Options
+
+**Build options** in the editor takes these, as on KickAssembler's command
+line, so they can be copied from a build script. Folders start from the top of
+the project.
+
+- `-define NAME`: for `#if NAME`
+- `-libdir FOLDER`: another place to look for imported files
+- `:NAME=value`: read with `cmdLineVars.get("NAME")`
+
+Options about the files KickAssembler writes (`-odir`, `-symbolfile`…) are
+accepted and do nothing.
+
 ## Names, for the editor
 
 Each pass notes where every name is defined and used, by the scope rules it
@@ -33,7 +46,7 @@ every one, `brk` apart, on the emulated C64.
 
 `npm run conformance` assembles each program with both and compares the bytes:
 the snippets in `src/asm/__fixtures__`, KickAssembler's own examples, and
-thrust-c64, tilt-c64, c64-gta and C64-Pad's stubs when they're beside this
+thrust-c64, tilt-c64, c64-gta, rainbow-islands-c64 and C64-Pad's stubs when they're beside this
 repo. `npm run conformance -- --update` saves the results for the snippets, so
 `npm test` checks those without Java.
 
@@ -44,7 +57,7 @@ When something assembles differently, add a snippet that shows it.
 - `LoadPicture`, `createFile`
 - `.disk`
 - Plugins and modifiers, apart from `BasicUpstart` (so no crunchers: `.lz`,
-  `.dali`…; Rainbow Islands needs these)
+  `.dali`…)
 - `.modify`, `.filemodify`, `.define`
 - `.assert` and `.asserterror` with blocks of code
 

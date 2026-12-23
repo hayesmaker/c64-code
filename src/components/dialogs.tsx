@@ -30,6 +30,7 @@ export function PromptDialog({
   initialValue = '',
   submitLabel = 'Save',
   onSubmit,
+  check,
   allowEmpty = false,
   placeholder,
   maxLength,
@@ -41,14 +42,20 @@ export function PromptDialog({
   initialValue?: string
   submitLabel?: string
   onSubmit: (value: string) => void
+  /** What is wrong with a value, shown when it's submitted. */
+  check?: (value: string) => string | undefined
   /** Accept an empty value (e.g. to clear a name). */
   allowEmpty?: boolean
   placeholder?: string
   maxLength?: number
 }) {
   const [value, setValue] = useState(initialValue)
+  const [problem, setProblem] = useState<string>()
   useEffect(() => {
-    if (open) setValue(initialValue)
+    if (open) {
+      setValue(initialValue)
+      setProblem(undefined)
+    }
   }, [open, initialValue])
 
   return (
@@ -60,6 +67,9 @@ export function PromptDialog({
             e.preventDefault()
             const trimmed = value.trim()
             if (!trimmed && !allowEmpty) return
+            const wrong = check?.(trimmed)
+            setProblem(wrong)
+            if (wrong) return
             onSubmit(trimmed)
             onOpenChange(false)
           }}
@@ -76,6 +86,11 @@ export function PromptDialog({
               autoFocus
             />
           </Field>
+          {problem && (
+            <p role="alert" className="text-sm text-destructive">
+              {problem}
+            </p>
+          )}
           <DialogFooter>
             <Button
               type="button"

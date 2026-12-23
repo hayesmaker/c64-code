@@ -79,9 +79,14 @@ function Projects() {
   const duplicate = (summary: ProjectSummary) =>
     run(async () => {
       const original = (await openSession(summary.id)).getSnapshot().project
-      const { files, main } = structuredClone(original)
+      const { files, main, options } = structuredClone(original)
       await projectRepository.save(
-        createProject({ name: `${original.name} copy`, files, main }),
+        createProject({
+          name: `${original.name} copy`,
+          files,
+          main,
+          options,
+        }),
       )
       await router.invalidate()
     })

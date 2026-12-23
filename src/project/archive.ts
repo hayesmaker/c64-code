@@ -23,6 +23,7 @@ export function exportZip(project: Project): Uint8Array {
       version: 1,
       name: project.name,
       main: project.main,
+      ...(project.options && { options: project.options }),
     },
     null,
     2,
@@ -70,12 +71,17 @@ export async function importProject(
   const main = all.some((f) => f.path === manifest?.main)
     ? manifest?.main
     : undefined
-  return createProject({ name: manifest?.name ?? name, files: all, main })
+  return createProject({
+    name: manifest?.name ?? name,
+    files: all,
+    main,
+    options: manifest?.options,
+  })
 }
 
 function readManifest(
   file?: Incoming,
-): { name?: string; main?: string } | null {
+): { name?: string; main?: string; options?: string } | null {
   if (!file) return null
   try {
     const raw = JSON.parse(new TextDecoder().decode(file.bytes)) as Record<
@@ -85,6 +91,7 @@ function readManifest(
     return {
       name: typeof raw.name === 'string' ? raw.name : undefined,
       main: typeof raw.main === 'string' ? raw.main : undefined,
+      options: typeof raw.options === 'string' ? raw.options : undefined,
     }
   } catch {
     return null
