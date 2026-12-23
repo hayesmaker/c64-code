@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { C64Player, CanvasRenderer } from 'c64-ready'
 import {
   Bug,
@@ -13,7 +13,9 @@ import {
 } from 'lucide-react'
 import { isCartridge } from '@/asm/build'
 import { DebugPanel } from '@/debug/debug-panel'
-import { Machine } from '@/debug/machine'
+import { BASIC_RUN, Machine } from '@/debug/machine'
+import { parseAddress } from '@/debug/address'
+import { useStoredWatches } from '@/debug/use-watches'
 import { guardSound } from '@/debug/sound-guard'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -43,6 +45,7 @@ let teardown: Promise<void> = Promise.resolve()
  * cursor isn't in the editor or another text field.
  */
 export function EmulatorPanel({
+  projectId,
   prg,
   run,
   note,
@@ -52,6 +55,7 @@ export function EmulatorPanel({
   onRestart,
   onClose,
 }: {
+  projectId: string
   /** A PRG, or a cartridge (.crt). */
   prg: Uint8Array
   /** Goes up by one for each run. */
@@ -78,8 +82,17 @@ export function EmulatorPanel({
   })
   const [debugging, setDebugging] = useState(false)
   const paused = debug.status === 'paused'
-  const latest = useRef({ sound, joystick, breakpoints, onDebug })
-  latest.current = { sound, joystick, breakpoints, onDebug }
+  const [saved, setSaved] = useStoredWatches(projectId)
+  const watches = useMemo(
+    () =>
+      saved.flatMap(({ where, when }) => {
+        const address = parseAddress(where, symbols)
+        return address === undefined ? [] : [{ address, when }]
+      }),
+    [saved, symbols],
+  )
+  const latest = useRef({ sound, joystick, breakpoints, watches, onDebug })
+  latest.current = { sound, joystick, breakpoints, watches, onDebug }
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -89,12 +102,18 @@ export function EmulatorPanel({
     let player: C64Player | null = null
     let frame = 0
     let attached: Machine | undefined
+    /** A cartridge starts at once; a PRG when BASIC gets to RUN. */
+    const cartridge = isCartridge(prg)
+    let started = false
     // The program starts before player.start() is done, and may meet a
     // breakpoint at once: so look for the emulator itself, every frame.
     const watch = () => {
       frame = requestAnimationFrame(watch)
       if (attached) {
         attached.poll()
+        // The player has no pictures when it isn't the one running it.
+        const running = player && attached.crawling && emulatorOf(player)
+        if (running) running.onFrame?.(running.getFrameBuffer())
         return
       }
       const emulator = player && emulatorOf(player)
@@ -110,6 +129,8 @@ export function EmulatorPanel({
         latest.current.onDebug(m)
       })
       m.setBreakpoints(latest.current.breakpoints)
+      if (!started) m.watchFrom(cartridge ? undefined : BASIC_RUN)
+      m.setWatches(latest.current.watches)
       guardSound(
         emulator,
         core,
@@ -132,7 +153,7 @@ export function EmulatorPanel({
           wasmUrl: WASM_URL,
           gameUrl: 'null',
           gameData: prg,
-          gameType: isCartridge(prg) ? 'crt' : 'prg',
+          gameType: cartridge ? 'crt' : 'prg',
           gameSource: 'program',
           renderer,
           audio: { workletUrl: WORKLET_URL },
@@ -146,6 +167,10 @@ export function EmulatorPanel({
           await player.start()
           if (stopped()) return
           playerRef.current = player
+          if (cartridge) {
+            started = true
+            attached?.startWatching()
+          }
           player.setInputMode(latest.current.joystick ? 'mixed' : 'keyboard')
           player.audio.setMuted(!latest.current.sound)
         } catch (e) {
@@ -170,6 +195,7 @@ export function EmulatorPanel({
   }, [prg, run])
 
   useEffect(() => machine?.setBreakpoints(breakpoints), [machine, breakpoints])
+  useEffect(() => machine?.setWatches(watches), [machine, watches])
 
   useEffect(() => {
     playerRef.current?.audio.setMuted(!sound)
@@ -276,6 +302,8 @@ export function EmulatorPanel({
           status={debug.status}
           version={debug.version}
           symbols={symbols}
+          watches={saved}
+          onWatches={setSaved}
         />
       )}
       {(error ?? note) && (

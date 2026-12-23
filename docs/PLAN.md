@@ -32,9 +32,8 @@ Choices made along the way, open to change:
    and maps become files the code can use, and update when it's added again.
    See [c64-pad.md](c64-pad.md). Not done: where sprites are placed on maps.
 4. **Debugger** (done): breakpoints in the margin, pause, step over, into and
-   out, registers, the next instructions, memory. See
-   [debugger.md](debugger.md). Not done: stopping when memory changes, and
-   changing registers or memory.
+   out, registers, the next instructions, memory, watches. See
+   [debugger.md](debugger.md).
 5. **Ports**: to be planned when the web version is right.
 
 Programs made in several goes, such as cartridges, are explained in

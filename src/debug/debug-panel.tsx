@@ -10,9 +10,12 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { addressNames, parseAddress } from './address'
 import { disassemble } from './disassemble'
+import { ValueInput, parseHex } from './value-input'
+import { WatchList, hitText } from './watch-list'
 import type { ReactNode } from 'react'
 import type { AsmSymbol } from '@/asm/types'
-import type { Machine, Registers, Status } from './machine'
+import type { Machine, Registers, Settable, Status } from './machine'
+import type { SavedWatch } from './use-watches'
 
 const hex = (n: number, digits = 2) => n.toString(16).padStart(digits, '0')
 
@@ -27,12 +30,16 @@ export function DebugPanel({
   status,
   version,
   symbols,
+  watches,
+  onWatches,
 }: {
   machine: Machine
   status: Status
   /** Goes up whenever the C64 has stopped or started. */
   version: number
   symbols: Array<AsmSymbol>
+  watches: Array<SavedWatch>
+  onWatches: (watches: Array<SavedWatch>) => void
 }) {
   const paused = status === 'paused'
   const names = useMemo(() => addressNames(symbols), [symbols])
@@ -85,9 +92,21 @@ export function DebugPanel({
         </span>
       </div>
 
+      {paused && machine.hit && (
+        <p
+          role="alert"
+          className="shrink-0 bg-warn px-3 py-1.5 text-xs text-warn-foreground"
+        >
+          {hitText(machine.hit, names)}
+        </p>
+      )}
       <div className={cn('shrink-0', !paused && 'opacity-50')}>
         {regs ? (
-          <RegisterView {...regs} />
+          <RegisterView
+            {...regs}
+            machine={paused ? machine : undefined}
+            symbols={symbols}
+          />
         ) : (
           <p className="px-3 py-2 text-muted-foreground">
             Click beside a line number to stop there, or pause.
@@ -121,6 +140,13 @@ export function DebugPanel({
         )}
       </div>
 
+      <WatchList
+        machine={machine}
+        paused={paused}
+        watches={watches}
+        symbols={symbols}
+        onChange={onWatches}
+      />
       <MemoryView
         machine={machine}
         paused={paused}
@@ -156,38 +182,88 @@ function Step({
   )
 }
 
-function RegisterView({ now, before }: { now: Registers; before: Registers }) {
-  const cell = (label: string, text: string, changed: boolean) => (
+function RegisterView({
+  now,
+  before,
+  machine,
+  symbols,
+}: {
+  now: Registers
+  before: Registers
+  /** To change them with, when it's stopped. */
+  machine: Machine | undefined
+  symbols: Array<AsmSymbol>
+}) {
+  const [editing, setEditing] = useState<Settable | null>(null)
+  const cell = (label: string, text: ReactNode, changed: boolean) => (
     <div key={label} className="flex flex-col">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className={cn(changed && 'font-semibold text-primary')}>{text}</dd>
     </div>
   )
+  const register = (r: Settable, next: Settable) => {
+    const digits = r === 'pc' ? 4 : 2
+    const label = r.toUpperCase()
+    const text = hex(now[r], digits)
+    if (!machine) return text
+    if (editing !== r)
+      return (
+        <button
+          type="button"
+          title={`Change ${label}`}
+          aria-label={`${label} ${text}: change it`}
+          className={EDITABLE}
+          onClick={() => setEditing(r)}
+        >
+          {text}
+        </button>
+      )
+    return (
+      <ValueInput
+        value={now[r]}
+        digits={digits}
+        label={`New value of ${label}`}
+        parse={(typed) =>
+          parseHex(typed, digits) ??
+          (r === 'pc' ? parseAddress(typed, symbols) : undefined)
+        }
+        onSet={(v) => machine.set(r, v)}
+        onDone={() => setEditing(null)}
+        onNext={() => setEditing(next)}
+      />
+    )
+  }
   return (
     <dl
       aria-label="Registers"
       className="flex flex-wrap gap-x-4 gap-y-1 px-3 py-2 font-mono"
     >
-      {cell('PC', hex(now.pc, 4), false)}
-      {(['a', 'x', 'y', 'sp'] as const).map((r) =>
-        cell(r.toUpperCase(), hex(now[r]), now[r] !== before[r]),
-      )}
+      {cell('PC', register('pc', 'a'), false)}
+      {cell('A', register('a', 'x'), now.a !== before.a)}
+      {cell('X', register('x', 'y'), now.x !== before.x)}
+      {cell('Y', register('y', 'pc'), now.y !== before.y)}
+      {cell('SP', hex(now.sp), now.sp !== before.sp)}
       <div className="flex flex-col">
         <dt className="text-xs text-muted-foreground">Flags</dt>
         <dd className="flex gap-1">
           {(Object.keys(now.flags) as Array<keyof Registers['flags']>).map(
             (f) => (
-              <span
+              <button
                 key={f}
+                type="button"
+                disabled={!machine}
                 aria-label={`${f} ${now.flags[f] ? 'set' : 'clear'}`}
+                title={now.flags[f] ? `Clear ${f}` : `Set ${f}`}
                 className={cn(
+                  machine && EDITABLE,
                   now.flags[f] ? '' : 'opacity-30',
                   now.flags[f] !== before.flags[f] &&
                     'font-semibold text-primary opacity-100',
                 )}
+                onClick={() => machine?.setFlag(f, !now.flags[f])}
               >
                 {now.flags[f] ? f : f.toLowerCase()}
-              </span>
+              </button>
             ),
           )}
         </dd>
@@ -196,6 +272,10 @@ function RegisterView({ now, before }: { now: Registers; before: Registers }) {
     </dl>
   )
 }
+
+/** Something that can be clicked to change it. */
+const EDITABLE =
+  'rounded-xs hover:bg-accent hover:text-accent-foreground focus-visible:outline focus-visible:outline-primary'
 
 /** A screen code or PETSCII letter as text, for spotting messages. */
 const glyph = (b: number) => {
@@ -218,6 +298,8 @@ function MemoryView({
 }) {
   const [typed, setTyped] = useState('$0400')
   const [base, setBase] = useState(0x0400)
+  /** Which byte is being changed. */
+  const [editing, setEditing] = useState<number | null>(null)
   const [view, setView] = useState<{
     base: number
     version: number
@@ -316,7 +398,29 @@ function MemoryView({
                           'font-semibold text-primary',
                       )}
                     >
-                      {hex(b)}
+                      {!paused ? (
+                        hex(b)
+                      ) : editing === from + i ? (
+                        <ValueInput
+                          value={b}
+                          label={`New value at $${hex((view.base + from + i) & 0xffff, 4)}`}
+                          onSet={(v) => machine.write(view.base + from + i, v)}
+                          onDone={() => setEditing(null)}
+                          onNext={() =>
+                            setEditing((from + i + 1) % (ROWS * COLUMNS))
+                          }
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          title="Change this byte"
+                          tabIndex={from + i ? -1 : undefined}
+                          className={EDITABLE}
+                          onClick={() => setEditing(from + i)}
+                        >
+                          {hex(b)}
+                        </button>
+                      )}
                     </td>
                   ))}
                   <td

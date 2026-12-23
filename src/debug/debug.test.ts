@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { Machine } from './machine'
+import { BASIC_RUN, Machine } from './machine'
 import { SourceMap, toggle } from './source-map'
 import { disassemble } from './disassemble'
 import { parseAddress } from './address'
 import { guardSound } from './sound-guard'
 import { buildProject, runnable } from '@/asm/build'
 import { runPrg } from '@/emulator/run-prg'
-import type { Status } from './machine'
+import type { Status, Watch } from './machine'
 
 /** Run source with breakpoints on lines marked `// stop`, and wait for one. */
 async function debug(source: string) {
@@ -216,6 +216,231 @@ sub: jmp *
   }, 20_000)
 })
 
+describe('watches', () => {
+  const at = (address: number, when: Watch['when']): Watch => ({
+    address,
+    when,
+  })
+
+  it('stops just after a change, not for the same value', async () => {
+    const { m, act } = await debug(`
+start: sei
+ lda #0
+ sta $c000
+ nop // stop
+ sta $c000
+ lda #7
+ sta $c000
+ nop
+ inc $c000
+ iny
+ jmp *
+`)
+    m.setWatches([at(0xc000, 'change')])
+    expect(m.slow).toBe(false)
+    expect(act('resume')).toBe('nop')
+    expect(m.hit).toEqual({
+      address: 0xc000,
+      when: 'change',
+      before: 0,
+      after: 7,
+    })
+    expect(act('resume')).toBe('iny')
+    expect(m.hit).toMatchObject({ before: 7, after: 8 })
+  }, 20_000)
+
+  it('stops just before a read, however it is done', async () => {
+    const { m, act } = await debug(`
+start: sei
+ lda #<$c000
+ sta $fb
+ lda #>$c000
+ sta $fc
+ ldx #3
+ ldy #0
+ nop // stop
+ sta $c000
+ lda $c001
+ lda $c000
+ lda $bffd,x
+ lda ($fb),y
+ inc $c000
+ cmp $c000
+ jmp *
+`)
+    m.setWatches([at(0xc000, 'read')])
+    expect(m.slow).toBe(true)
+    for (const line of [
+      'lda $c000',
+      'lda $bffd,x',
+      'lda ($fb),y',
+      'inc $c000',
+      'cmp $c000',
+    ]) {
+      expect(act('resume')).toBe(line)
+      expect(m.hit).toEqual({ address: 0xc000, when: 'read' })
+    }
+  }, 20_000)
+
+  it('stops just before a write, even of the same value, and in the stack', async () => {
+    const { m, act } = await debug(`
+start: sei
+ ldx #$ff
+ txs
+ lda #0 // stop
+ sta $d400
+ sta $d400
+ lda $d400
+ asl $d400
+ pha
+ jsr sub
+ jmp *
+sub: rts
+`)
+    m.setWatches([at(0xd400, 'write'), at(0x1fe, 'write'), at(0x1fe, 'read')])
+    expect(act('resume')).toBe('sta $d400')
+    expect(act('resume')).toBe('sta $d400')
+    expect(act('resume')).toBe('asl $d400')
+    expect(act('resume')).toBe('jsr sub')
+    expect(m.hit?.when).toBe('write')
+    expect(act('resume')).toBe('sub: rts')
+    expect(m.hit?.when).toBe('read')
+  }, 20_000)
+
+  it('stops inside what is stepped over, and heeds breakpoints meanwhile', async () => {
+    const { m, act } = await debug(`
+start: sei
+ jsr sub // stop
+ nop
+ jmp *
+sub: ldx #0
+ dex
+ bne *-1
+ iny // stop
+ lda $c000
+ inc $c001
+ rts
+`)
+    m.setWatches([at(0xc000, 'read')])
+    expect(act('stepOver')).toBe('iny')
+    expect(m.hit).toBeUndefined()
+    expect(act('stepOut')).toBe('lda $c000')
+    m.setWatches([at(0xc001, 'change')])
+    expect(act('stepOut')).toBe('rts')
+    expect(m.hit?.address).toBe(0xc001)
+    expect(act('stepOut')).toBe('nop')
+    expect(m.hit).toBeUndefined()
+  }, 20_000)
+
+  it('doesn’t mistake ROM coming into view for a change', async () => {
+    const { m, act } = await debug(`
+start: sei
+ ldx #$35
+ ldy #$37
+ lda #1
+ stx $01 // stop
+ sty $01
+ stx $01
+ sta $e000
+ nop
+ jmp *
+`)
+    m.write(0xe000, 5)
+    m.setWatches([at(0xe000, 'change')])
+    expect(act('resume')).toBe('nop')
+    expect(m.hit).toMatchObject({ before: 5, after: 1 })
+  }, 20_000)
+
+  it('waits for the program to start', async () => {
+    const { program } = buildProject({
+      main: 'a.asm',
+      files: [
+        {
+          path: 'a.asm',
+          text: 'BasicUpstart2(start)\n*=$1000\nstart: sei\n ldx #0\n lda #9\n sta there\n nop\n jmp *\nthere: .byte 1\n',
+        },
+      ],
+    })
+    let machine: Machine | undefined
+    const seen: Array<Status> = []
+    const c64 = await runPrg(program?.bytes ?? new Uint8Array(), (c) => {
+      machine = new Machine(c, (s) => seen.push(s))
+      machine.watchFrom(BASIC_RUN)
+      // Changed over and over by the KERNAL and BASIC before that
+      machine.setWatches([at(0x100c, 'change'), at(0x7a, 'write')])
+      machine.setWatches([at(0x100c, 'change')])
+    })
+    const m = machine as unknown as Machine
+    for (let i = 0; i < 400 && !m.hit; i++) {
+      c64.core.debugger_update(20)
+      m.poll()
+    }
+    expect(m.hit).toMatchObject({ before: 1, after: 9 })
+    expect(seen).toEqual(['paused'])
+  }, 20_000)
+
+  it('can be added and taken away while it runs', async () => {
+    const { m } = await debug(`
+start: sei
+ nop // stop
+loop: lda $c000
+ jmp loop
+`)
+    m.setBreakpoints([])
+    m.resume()
+    const go = () => {
+      for (let i = 0; i < 20 && m.status === 'running'; i++) {
+        core.debugger_update(20)
+        m.poll()
+      }
+    }
+    go()
+    m.setWatches([at(0xc001, 'read')])
+    expect(m.crawling).toBe(true)
+    go()
+    expect(m.status).toBe('running')
+    m.setWatches([])
+    expect(m.crawling).toBe(false)
+    expect(core.debugger_isRunning()).toBeTruthy()
+    m.setWatches([at(0xc000, 'read')])
+    go()
+    expect(m.hit).toMatchObject({ address: 0xc000 })
+  }, 20_000)
+})
+
+describe('changing what the program has', () => {
+  it('sets registers, flags, memory and where it goes next', async () => {
+    const { m, act, symbols } = await debug(`
+start: sei
+ lda #1 // stop
+ beq skipped
+ nop
+ sta $c000
+ stx $c001
+ sty $c002
+ nop
+skipped: jmp *
+`)
+    act('stepInto')
+    m.setFlag('Z', false)
+    m.set('a', 0x55)
+    m.set('x', 0x66)
+    m.set('y', 0x77)
+    expect(m.registers()).toMatchObject({ a: 0x55, x: 0x66, y: 0x77 })
+    expect(act('stepInto')).toBe('nop')
+    act('stepInto')
+    act('stepInto')
+    act('stepInto')
+    act('stepInto')
+    expect([0, 1, 2].map((i) => m.read(0xc000 + i))).toEqual([0x55, 0x66, 0x77])
+    m.write(0xc000, 0x12)
+    expect(m.read(0xc000)).toBe(0x12)
+    const start = symbols.find((s) => s.name === 'start')?.value ?? 0
+    m.set('pc', start)
+    expect(act('stepInto')).toBe('lda #1')
+  }, 20_000)
+})
+
 describe('SourceMap', () => {
   const { lines } = buildProject({
     main: 'a.asm',
@@ -292,8 +517,74 @@ describe('parseAddress', () => {
 })
 
 describe('guardSound', () => {
+  it('never lets reading sound run the program, once armed', async () => {
+    const r = buildProject({
+      main: 'a.asm',
+      files: [
+        {
+          path: 'a.asm',
+          text: `BasicUpstart2(start)
+*=$1000
+start: sei
+loop: inc $c000
+ bne loop
+ inc $c001
+ jmp loop
+`,
+        },
+      ],
+    })
+    let isArmed = false
+    let sneaked = 0
+    let reads = 0
+    let tick = (_: number) => undefined as unknown
+    let sound = () => undefined as unknown
+    let setRate = (_: number) => undefined as unknown
+    const c64 = await runPrg(r.program?.bytes ?? new Uint8Array(), (c, e) => {
+      const read = e.getSidBuffer.bind(e)
+      const where = () =>
+        [c.c64_getPC(), c.c64_ramRead(0xc000), c.c64_ramRead(0xc001)].join()
+      e.getSidBuffer = () => {
+        const before = where()
+        const out = read()
+        if (isArmed) reads++
+        if (isArmed && where() !== before) sneaked++
+        return out
+      }
+      guardSound(
+        e,
+        c,
+        () => isArmed,
+        () => 44100,
+      )
+      ;(e as unknown as { start: () => void }).start()
+      tick = (ms) => e.tick(ms)
+      sound = () => e.getSidBuffer()
+      setRate = (hz) => e.setSampleRate(hz)
+    })
+    for (let i = 0; i < 40; i++) tick(16.7)
+    // The same "random" numbers every time
+    let seed = 1
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+    for (let round = 0; round < 60; round++) {
+      isArmed = random() < 0.7
+      const frame = [16.7, 16, 33.4, 60, 150][Math.floor(random() * 5)]
+      const between = 1 + Math.floor(random() * 12)
+      if (random() < 0.1) setRate(44100)
+      // Sometimes nobody asks for sound for a while
+      if (random() < 0.3) for (let i = 0; i < random() * 90; i++) tick(frame)
+      for (let i = 0; i < 20; i++) {
+        tick(frame)
+        if (i % between === 0) sound()
+      }
+    }
+    expect(reads).toBeGreaterThan(100)
+    expect(sneaked).toBe(0)
+    expect(c64.core.debugger_isRunning()).toBeTruthy()
+  }, 20_000)
+
   // As in a browser: frames, and now and then a request for sound.
-  const play = async (sourceText: string, frames: number) => {
+  const play = async (sourceText: string, frames: number, ms = 16) => {
     const r = buildProject({
       main: 'a.asm',
       files: [{ path: 'a.asm', text: sourceText }],
@@ -315,7 +606,7 @@ describe('guardSound', () => {
           () => 44100,
         )
         ;(emulator as unknown as { start: () => void }).start()
-        run = () => emulator.tick(16)
+        run = () => emulator.tick(ms)
         sound = () => emulator.getSidBuffer()
       },
     )
@@ -326,9 +617,20 @@ describe('guardSound', () => {
     return { c64, sound, m: machine as unknown as Machine, stop }
   }
 
-  it.each([1, 2, 3, 4, 5])(
-    'doesn’t run past a breakpoint met only once (%i)',
-    async (delay) => {
+  it.each([
+    [1, 16],
+    [2, 16],
+    [3, 16.67],
+    [4, 16.67],
+    [5, 33.3],
+    [1, 60],
+    [2, 60],
+    [3, 90],
+    [4, 90],
+    [5, 150],
+  ])(
+    'doesn’t run past a breakpoint met only once (%i, frames of %i ms)',
+    async (delay, ms) => {
       const { c64, sound, m, stop } = await play(
         `BasicUpstart2(start)
 *=$1000
@@ -344,6 +646,7 @@ stop: inc $d020
  jmp *
 `,
         400,
+        ms,
       )
       expect(m.status).toBe('paused')
       expect(m.registers().pc).toBe(stop)

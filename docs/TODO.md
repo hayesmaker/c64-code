@@ -17,10 +17,10 @@ Not started unless it says so. What is finished is in [PLAN.md](PLAN.md).
 
 ## Debugger
 
-- [ ] Stop when a memory address is read or changed
 - [ ] Breakpoints that only stop in their own program, when several take turns
       at an address
-- [ ] Change registers and memory while stopped
+- [ ] Change the stack pointer: the core has no way to
+- [ ] Watch a range of addresses
 
 ## C64-Pad assets
 

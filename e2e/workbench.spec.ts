@@ -471,3 +471,55 @@ test('a missing file’s folder can be added from the problems list', async ({
     '-libdir lib',
   )
 })
+
+test('it stops when memory changes or is read, and what it has can be changed', async ({
+  page,
+}) => {
+  await createProject(page, 'Watch')
+  await replaceCode(page, COUNTER)
+  await page.getByRole('button', { name: 'Run' }).click()
+  await page.getByRole('button', { name: 'Registers and memory' }).click()
+  const watches = page.getByRole('region', { name: 'Stop when' })
+  const address = watches.getByLabel('Address to watch')
+  await address.fill('total')
+  await page.keyboard.press('Enter')
+  const line = page.locator('.cm-stopped')
+  const why = page.getByRole('alert')
+  await expect(line).toHaveText('    inx', { timeout: 20_000 })
+  await expect(why).toContainText(/total \$10\w\w changed from/)
+
+  // From the start of the next run too, not before the program begins
+  await page.getByRole('button', { name: 'Start again' }).click()
+  await expect(why).toHaveCount(0)
+  await expect(why).toContainText('changed from 00 to 01', { timeout: 20_000 })
+
+  await watches.getByRole('button', { name: /^Don’t stop when total/ }).click()
+  await address.fill('$0400')
+  await watches.getByLabel('What happens to it').selectOption('is written')
+  await watches.getByRole('button', { name: 'Add' }).click()
+  await page.keyboard.press('F5')
+  await expect(line).toHaveText('    stx $0400')
+  await expect(why).toContainText('about to write $0400')
+
+  const registers = page.getByLabel('Registers', { exact: true })
+  await registers.getByRole('button', { name: /^X 06/ }).click()
+  await page.keyboard.type('2a')
+  await page.keyboard.press('Enter')
+  await expect(registers).toContainText('X2a')
+  await registers.getByRole('button', { name: 'C clear' }).click()
+  await expect(registers.getByRole('button', { name: 'C set' })).toBeVisible()
+  await page.keyboard.press('F10')
+  const bytes = page.getByLabel('Memory contents').getByRole('cell')
+  await expect(bytes.first()).toHaveText('2a')
+
+  await bytes.first().getByRole('button').click()
+  await page.keyboard.type('01')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('zz')
+  await expect(page.getByLabel('New value at $0401')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  )
+  await page.keyboard.press('Escape')
+  await expect(bytes.first()).toHaveText('01')
+})

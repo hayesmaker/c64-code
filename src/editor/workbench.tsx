@@ -619,6 +619,7 @@ export function Workbench() {
               <div className="shrink-0" style={{ width: c64Width.size }}>
                 <Suspense fallback={null}>
                   <EmulatorPanel
+                    projectId={project.id}
                     prg={c64.prg}
                     run={c64.run}
                     note={
