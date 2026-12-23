@@ -523,3 +523,31 @@ test('it stops when memory changes or is read, and what it has can be changed', 
   await page.keyboard.press('Escape')
   await expect(bytes.first()).toHaveText('01')
 })
+
+test('the progress bar stays inside the C64 panel', async ({ page }) => {
+  let load = () => {}
+  const held = new Promise<void>((resolve) => (load = resolve))
+  await page.route('**/c64.wasm', async (route) => {
+    await held
+    await route.continue()
+  })
+  await createProject(page, 'Loading')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+
+  const bar = page.locator('.c64-loader')
+  await expect(bar).toBeVisible()
+  const inner = await bar.boundingBox()
+  const outer = await page.getByRole('region', { name: 'C64' }).boundingBox()
+  if (!inner || !outer) throw new Error('Nothing to measure')
+  expect(inner.width).toBeGreaterThan(100)
+  expect(inner.x).toBeGreaterThanOrEqual(outer.x)
+  expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width)
+  expect(inner.y + inner.height).toBeLessThanOrEqual(outer.y + outer.height)
+
+  load()
+  // It fades, and doesn't stay for the next run
+  await expect(bar).toHaveCSS('opacity', '0', { timeout: 20_000 })
+  await page.getByRole('button', { name: 'Start again' }).click()
+  await expect(bar).toHaveCount(1)
+  await expect(bar).toHaveCSS('opacity', '0', { timeout: 20_000 })
+})
