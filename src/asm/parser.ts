@@ -46,9 +46,6 @@ const BINARY: Record<string, number> = {
 
 const ASSIGN = new Set(['=', '+=', '-=', '*=', '/='])
 
-/** An expression may break off after one of these and go on below. */
-const CARRIES_ON = new Set([...Object.keys(BINARY), ...ASSIGN, ',', '?', ':'])
-
 let nextId = 1
 
 /** Parse one file's tokens. Errors are reported and the parser carries on at the next line. */
@@ -56,6 +53,8 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
   let i = 0
   /** Inside brackets an expression may run over several lines. */
   let depth = 0
+  /** Reading what an instruction works on, where `label-` is an easy slip. */
+  let inOperand = false
 
   const peek = (ahead = 0): Token =>
     tokens[Math.min(i + ahead, tokens.length - 1)]
@@ -135,6 +134,7 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
     if (is('?')) {
       next()
       const yes = expression()
+      if (!continues()) throw new AsmError("Expected ':' here", errorPos())
       expect(':')
       const no = expression()
       return { k: 'ternary', test: left, yes, no, pos: span(start) }
@@ -156,6 +156,21 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
       const level = t.type === 'op' ? BINARY[t.value] : undefined
       if (level === undefined || level <= min) break
       next()
+      if (
+        inOperand &&
+        left.k === 'id' &&
+        !t.ws &&
+        (t.value === '+' || t.value === '-')
+      ) {
+        const after = peek()
+        const nothing =
+          !continues() || after.type === 'eof' || is(')') || is(',') || is('}')
+        if (nothing)
+          throw new AsmError(
+            `'${left.name}${t.value}' needs a ! in front: use !${left.name}${t.value} here, and !${left.name}: where the label is`,
+            span(start),
+          )
+      }
       const right = binary(level)
       left = { k: 'binary', op: t.value, left, right, pos: span(start) }
     }
@@ -209,8 +224,9 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
 
   const primary = (): Expr => {
     const t = peek()
-    // `lda #` with nothing after it must not take the next line's first word.
-    if (t.nl && depth === 0 && i > 0 && !CARRIES_ON.has(tokens[i - 1].value))
+    // Only brackets carry on below: `lda #` or `1 +` must not take the next
+    // line's first word.
+    if (t.nl && depth === 0 && i > 0)
       throw new AsmError('Expected a value here', errorPos())
     switch (t.type) {
       case 'num':
@@ -496,7 +512,13 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
         next()
         ext = ident().toLowerCase()
       }
-      const arg = operand(true)
+      inOperand = true
+      let arg: Operand
+      try {
+        arg = operand(true)
+      } finally {
+        inOperand = false
+      }
       if (peek().nl || !is(':')) {
         return stmt(span(t), { k: 'instr', name: name.toLowerCase(), ext, arg })
       }
