@@ -64,7 +64,7 @@ export async function importProject(
     .map((f) => fileFromBytes(f.path, f.bytes))
   if (all.length && all.every((f) => /\.c64pad$/i.test(f.path)))
     throw new ProjectError(
-      'This is a C64-Pad project. Make or open a project here first, then add it with the “Add files” button above its file list.',
+      'There are only C64-Pad projects in this. Import one .c64pad file by itself to start a project from it.',
     )
   if (!all.some(isText))
     throw new ProjectError('There are no source files in this')

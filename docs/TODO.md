@@ -5,7 +5,6 @@ Not started unless it says so. What is finished is in [PLAN.md](PLAN.md).
 ## Editor
 
 - [ ] Check every program of a project without a [build list](build-lists.md)
-- [ ] Start a project from a `.c64pad` file on My Projects
 
 ## Running
 

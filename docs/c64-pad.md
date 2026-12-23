@@ -1,5 +1,14 @@
 # Using C64-Pad projects
 
+There are two ways to begin:
+
+- **A new project**: on My Projects, choose Import, then "A C64-Pad project".
+  Its `main.asm` imports what you chose and shows some of it when you press Run:
+  the map you pick with its charset (or a charset) and up to 8 sprites. `LEFT`
+  and `TOP` in it are the part of the map to show. What doesn't fit in the C64's
+  memory at the same time is commented out.
+- **A project you have**: as below.
+
 Add a `.c64pad` file to an open project with the **Add files** button above
 the file list, and choose which sprites, charsets and maps to bring in. Each
 becomes a source file with its data beside it, in a folder named after the

@@ -5,9 +5,12 @@ import {
   useNavigate,
   useRouter,
 } from '@tanstack/react-router'
-import { EllipsisVertical, FileUp, FolderUp, Plus } from 'lucide-react'
+import { EllipsisVertical, FileUp, FolderUp, Palette, Plus } from 'lucide-react'
 import { createProject, renameProject } from '@/project/project'
 import { exportZip, importProject } from '@/project/archive'
+import { PadDialog } from '@/c64pad/pad-dialog'
+import { isPadFile, readPadFile } from '@/c64pad/pad-file'
+import { blankProject, withStarter } from '@/c64pad/starter'
 import { WorksheetLayout } from '@/components/worksheet/worksheet-layout'
 import { Breadcrumbs } from '@/components/worksheet/breadcrumbs'
 import { ConfirmDialog, PromptDialog } from '@/components/dialogs'
@@ -23,6 +26,7 @@ import { projectRepository } from '@/storage/repository'
 import { discardSession, openSession } from '@/storage/sessions'
 import { readFiles } from '@/platform/read-files'
 import { safeFileName, saveFile } from '@/platform/save-file'
+import type { PadProject } from '@/c64pad/pad-file'
 import type { ProjectSummary } from '@/storage/repository'
 import type { Project } from '@/project/project'
 
@@ -47,6 +51,9 @@ function Projects() {
   const router = useRouter()
   const navigate = useNavigate()
   const fileInput = useRef<HTMLInputElement>(null)
+  const padInput = useRef<HTMLInputElement>(null)
+  /** A C64-Pad project to start from, and the project it will be. */
+  const [pad, setPad] = useState<{ from: PadProject; blank: Project }>()
   const folderInput = useRef<HTMLInputElement>(null)
   const [dialog, setDialog] = useState<DialogState>(null)
   const [error, setError] = useState<string | null>(null)
@@ -114,6 +121,15 @@ function Projects() {
     if (!list.length) return
     void run(async () => {
       const incoming = await readFiles(list)
+      if (incoming.length === 1 && isPadFile(incoming[0].path)) {
+        const from = readPadFile(incoming[0].bytes)
+        if (!from.assets.length)
+          throw new Error(
+            `“${from.name}” has no sprites, charsets or maps in it yet`,
+          )
+        setPad({ from, blank: blankProject(from) })
+        return
+      }
       const folder = list[0].webkitRelativePath.split('/')[0]
       const name = folder || list[0].name.replace(/\.[^.]*$/, '')
       await open(await importProject(name, incoming))
@@ -138,6 +154,9 @@ function Projects() {
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
                 <FileUp aria-hidden="true" /> A .zip or single files…
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => padInput.current?.click()}>
+                <Palette aria-hidden="true" /> A C64-Pad project…
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -165,6 +184,15 @@ function Projects() {
         onChange={(e) => importFrom(e.target)}
       />
 
+      <input
+        ref={padInput}
+        type="file"
+        accept=".c64pad"
+        aria-label="Import a C64-Pad project"
+        className="hidden"
+        onChange={(e) => importFrom(e.target)}
+      />
+
       {error && (
         <p
           role="alert"
@@ -178,7 +206,8 @@ function Projects() {
         <div className="mx-auto mt-16 flex max-w-md flex-col items-center gap-4 text-center">
           <p className="text-lg">No projects on this device yet.</p>
           <p className="text-muted-foreground">
-            Start a new one, or import a folder of KickAssembler source.
+            Start a new one, or import a folder of KickAssembler source or a
+            C64-Pad project.
           </p>
           <Button size="lg" onClick={() => setDialog({ kind: 'new' })}>
             <Plus aria-hidden="true" /> New project
@@ -245,6 +274,18 @@ function Projects() {
         C64-Code {__APP_VERSION__}
       </p>
 
+      {pad && (
+        <PadDialog
+          pad={pad.from}
+          project={pad.blank}
+          starting
+          onClose={() => setPad(undefined)}
+          onApply={(change, _done, _open, show) => {
+            setPad(undefined)
+            void run(() => open(withStarter(change(pad.blank), pad.from, show)))
+          }}
+        />
+      )}
       <PromptDialog
         open={dialog?.kind === 'new'}
         onOpenChange={(o) => !o && setDialog(null)}

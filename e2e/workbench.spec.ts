@@ -659,3 +659,30 @@ test('numbers show in hex, decimal and binary, and can be switched', async ({
   await page.keyboard.press('Escape')
   await expect(help).toHaveCount(0)
 })
+
+test('a project can be started from a C64-Pad one', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Import' }).click()
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('menuitem', { name: 'A C64-Pad project…' }).click()
+  await (await chooser).setFiles('src/c64pad/__fixtures__/every-kind.c64pad')
+  const dialog = page.getByRole('dialog', {
+    name: 'New project from “Every Kind”',
+  })
+  await dialog.getByRole('button', { name: 'Create project' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Every Kind' })).toBeAttached()
+  await expect(editor(page)).toContainText('BasicUpstart2(start)')
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+  await page.getByRole('button', { name: 'Run' }).click()
+  const colours = () =>
+    page.getByLabel('C64 screen').evaluate((el) => {
+      const { width, height } = el as HTMLCanvasElement
+      const data = (el as HTMLCanvasElement)
+        .getContext('2d')
+        ?.getImageData(0, height >> 1, width, 1).data
+      return new Set(new Uint32Array(data?.buffer ?? new ArrayBuffer(0))).size
+    })
+  // The map, rather than BASIC's two blues
+  await expect.poll(colours, { timeout: 25_000 }).toBeGreaterThan(6)
+})
