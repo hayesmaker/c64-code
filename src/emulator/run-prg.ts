@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { C64Headless } from 'c64-ready/headless'
+import { isCartridge } from '@/asm/build'
 import type { Core } from '@/debug/machine'
 import type { SoundSource } from '@/debug/sound-guard'
 
@@ -25,7 +26,7 @@ interface Emulator extends SoundSource {
   getFrameBuffer: () => { width: number; height: number; data: Uint8Array }
 }
 
-/** Start a PRG as a user would, and let it run for a few seconds. */
+/** Start a PRG as a user would, or a cartridge, and let it run for a few seconds. */
 export async function runPrg(
   prg: Uint8Array,
   /**
@@ -44,13 +45,16 @@ export async function runPrg(
     for (let i = 0; i < n; i++) c64.stepAndCapture(20)
   }
   frames(150) // boot to READY.
-  await c64.loadGame({ type: 'prg', data: prg })
+  const cartridge = isCartridge(prg)
+  await c64.loadGame({ type: cartridge ? 'crt' : 'prg', data: prg })
   const emulator = (c64 as unknown as { emulator: Emulator }).emulator
   // Type RUN: the keyboard buffer at $0277, its length at $c6.
-  ;[...'RUN\r'].forEach((ch, i) =>
-    emulator.ramWrite(0x277 + i, ch.charCodeAt(0)),
-  )
-  emulator.ramWrite(0xc6, 4)
+  if (!cartridge) {
+    ;[...'RUN\r'].forEach((ch, i) =>
+      emulator.ramWrite(0x277 + i, ch.charCodeAt(0)),
+    )
+    emulator.ramWrite(0xc6, 4)
+  }
   if (debug) debug(emulator.wasm.exports, emulator)
   else frames(150)
   return {

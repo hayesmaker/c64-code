@@ -15,7 +15,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { canStart, runnable } from '@/asm/build'
+import { canStart, isCartridge, runnable } from '@/asm/build'
 import {
   addFile,
   baseName,
@@ -192,14 +192,24 @@ export function Workbench() {
       showToast('There is no code to run yet')
       return
     }
-    if (!canStart(r.program.bytes)) {
+    const cartridge = isCartridge(r.program.bytes)
+    if (!cartridge && /\.crt$/i.test(r.program.name)) {
       showToast(
-        `${r.program.name} can’t be started by itself: it has no BASIC start line, and sits where one would go. Another program has to load it.`,
+        `${r.program.name} isn’t a cartridge: it has to begin with C64 CARTRIDGE, in ASCII`,
         8000,
       )
       return
     }
-    const { prg, sys } = runnable(r.program.bytes)
+    if (!cartridge && !canStart(r.program.bytes)) {
+      showToast(
+        `${r.program.name} can’t be started by itself: it has no BASIC start line, and sits where one would go. Another program has to load it, such as a cartridge: a build list can make one.`,
+        8000,
+      )
+      return
+    }
+    const { prg, sys } = cartridge
+      ? { prg: r.program.bytes }
+      : runnable(r.program.bytes)
     setStoppedAt(null)
     setC64((c) => ({
       files: project.files,
@@ -312,12 +322,14 @@ export function Workbench() {
       setStopsAt([...c64.map.addresses(breakpoints), ...c64.breaks])
   }, [c64, stale, breakpoints])
   const stopped =
-    c64 && stoppedAt !== null ? c64.map.place(stoppedAt) : undefined
+    c64 && stoppedAt !== null
+      ? c64.map.place(stoppedAt, machine.current?.read(stoppedAt))
+      : undefined
   const onDebug = (m: Machine | undefined) => {
     machine.current = m
     const pc = m?.status === 'paused' ? m.registers().pc : null
     setStoppedAt(pc)
-    const place = pc === null ? undefined : c64?.map.place(pc)
+    const place = pc === null ? undefined : c64?.map.place(pc, m?.read(pc))
     if (place && findFile(project, place.file))
       jumpTo({ ...place, col: 1 }, true)
   }

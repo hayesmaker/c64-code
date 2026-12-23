@@ -120,7 +120,15 @@ describe('build options', () => {
       parseBuildOptions(
         '-odir out -symbolfile -define A :B="x y" -vicesymbols',
       ),
-    ).toEqual({ options: { defines: ['A'], libDirs: [], vars: { B: 'x y' } } })
+    ).toEqual({
+      options: {
+        defines: ['A'],
+        libDirs: [],
+        vars: { B: 'x y' },
+        outDir: 'out',
+        symbolFile: true,
+      },
+    })
     const error = (text: string) => parseBuildOptions(text).error
     expect(error('-define')).toMatch(/needs something after it/)
     expect(error('-define -libdir x')).toMatch(/-define needs/)

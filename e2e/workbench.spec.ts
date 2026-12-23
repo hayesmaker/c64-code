@@ -397,3 +397,60 @@ test('a big project starts with only the folder in use open', async ({
   await folder.click()
   await expect(files.getByTitle('lib/a.asm')).toBeVisible()
 })
+
+test('a build list makes a cartridge and runs it', async ({ page }) => {
+  await createProject(page, 'Cartridge')
+  const cart = `#import "red.sym"
+.encoding "ascii"
+.segmentdef Crt [start=0, outBin="red.crt"]
+.segmentdef Rom [start=$8000, max=$9fff]
+.segment Crt
+.text "C64 CARTRIDGE   "
+.byte 0,0,0,$40, 1,0, 0,0, 0,1, 0,0,0,0,0,0
+.fill 32, 0
+.text "CHIP"
+.byte 0,0,$20,$10, 0,0, 0,0, $80,0, $20,0
+.segmentout [segments="Rom"]
+.segment Rom
+  .word cold, cold
+  .byte $c3, $c2, $cd, $38, $30
+cold: ldx #0
+!: lda part,x
+  sta start,x
+  inx
+  bne !-
+  jmp start
+part: .import c64 "red.prg"
+  .fill $a000 - *, $ff
+`
+  const file = (name: string, text: string) => ({
+    name,
+    mimeType: 'text/plain',
+    buffer: Buffer.from(text),
+  })
+  await page
+    .getByLabel('Add files', { exact: true })
+    .setInputFiles([
+      file('game.build', 'red.asm -symbolfile\ncart.asm\n'),
+      file(
+        'red.asm',
+        '* = $c000\nstart: lda #RED\n sta $d021\n lda #$1b\n sta $d011\n jmp *\n',
+      ),
+      file('cart.asm', cart),
+    ])
+  await page.getByRole('button', { name: 'Actions for game.build' }).click()
+  await page.getByRole('menuitem', { name: 'Make this the main file' }).click()
+  await expect(
+    page.getByRole('status').getByText(/^Assembled red\.crt, 8K/),
+  ).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect
+    .poll(
+      async () => {
+        const [r, g, b] = await middle(page)
+        return r > 80 && r > g * 1.3 && r > b * 1.3
+      },
+      { timeout: 25_000 },
+    )
+    .toBe(true)
+})

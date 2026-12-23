@@ -47,6 +47,8 @@ const MAX_RUNS = 200_000
 /** Bytes in one pass: room for the biggest cartridges. */
 const MAX_BYTES = 8 * 1024 * 1024
 const MAX_ERRORS = 100
+/** Segments for cartridges go past the C64's 64K, but not this far. */
+const MAX_ADDRESS = 0x1000000
 
 /** What a function body handed back with .return. */
 class Returned {
@@ -319,10 +321,16 @@ class Pass {
     const start = { file: this.main, line: 1, col: 1, endCol: 2 }
     for (const seg of this.segments.values()) {
       attempt(start, () => {
-        const memory = flatten(this.pieces(seg), seg.options, seg.name)
-        // Virtual blocks may sit on others, but the rest must be in memory.
         for (const b of seg.blocks)
-          if (b.end > 0x10000 || b.start < 0)
+          if (b.end > MAX_ADDRESS || b.start < 0)
+            throw new AsmError(
+              `'${b.name}' in segment ${seg.name} is at an address that can't be used`,
+            )
+        const memory = flatten(this.pieces(seg), seg.options, seg.name)
+        // A program must be in memory; other segments can be a cartridge's.
+        const program = seg.name === 'Default' || seg.options.outPrg
+        for (const b of seg.blocks)
+          if (b.end > 0x10000 && program)
             throw new AsmError(
               `'${b.name}' in segment ${seg.name} runs past the end of memory ($ffff)`,
             )

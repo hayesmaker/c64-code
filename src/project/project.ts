@@ -240,7 +240,7 @@ function sortFiles(files: Array<ProjectFile>): Array<ProjectFile> {
 }
 
 const TEXT_NAMES =
-  /\.(asm|s|a|inc|lib|sym|txt|md|json|cfg|sh|py|js|ts|csv|xml|yml|yaml|html|css|log)$|(^|\/)[^./]+$/i
+  /\.(asm|s|a|inc|lib|build|sym|txt|md|json|cfg|sh|py|js|ts|csv|xml|yml|yaml|html|css|log)$|(^|\/)[^./]+$/i
 
 /** Bytes from disk as a project file: text when it looks like it. */
 export function fileFromBytes(path: string, bytes: Uint8Array): ProjectFile {

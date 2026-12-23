@@ -9,11 +9,15 @@ export interface BuildOptions {
   libDirs: Array<string>
   /** What `cmdLineVars` holds. */
   vars: Record<string, string>
+  /** For a build list: the folder the results go in. */
+  outDir?: string
+  /** For a build list: also make a .sym file with the labels. */
+  symbolFile?: boolean
 }
 
 /** About the files KickAssembler writes: fine to leave in, no use here. */
-const IGNORED = ['-symbolfile', '-vicesymbols', '-showmem', '-debugdump']
-const IGNORED_WITH_VALUE = ['-odir', '-o', '-log', '-symbolfiledir']
+const IGNORED = ['-vicesymbols', '-showmem', '-debugdump']
+const IGNORED_WITH_VALUE = ['-o', '-log', '-symbolfiledir']
 
 export function parseBuildOptions(text: string): {
   options: BuildOptions
@@ -38,7 +42,11 @@ export function parseBuildOptions(text: string): {
     }
     const name = word.toLowerCase()
     if (IGNORED.includes(name)) continue
-    if (!['-define', '-libdir', ...IGNORED_WITH_VALUE].includes(name))
+    if (name === '-symbolfile') {
+      options.symbolFile = true
+      continue
+    }
+    if (!['-define', '-libdir', '-odir', ...IGNORED_WITH_VALUE].includes(name))
       return fail(
         word.startsWith(':')
           ? `Write ${word} as :NAME=value`
@@ -49,6 +57,7 @@ export function parseBuildOptions(text: string): {
       return fail(`${word} needs something after it`)
     if (name === '-define') options.defines.push(value)
     if (name === '-libdir') options.libDirs.push(value)
+    if (name === '-odir') options.outDir = value
   }
   return { options }
 }

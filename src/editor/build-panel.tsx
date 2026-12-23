@@ -1,4 +1,5 @@
 import { CircleX, TriangleAlert } from 'lucide-react'
+import { isCartridge } from '@/asm/build'
 import { cn } from '@/lib/utils'
 import type { BuildResult } from '@/asm/build'
 import type { Place } from './code-index'
@@ -168,6 +169,9 @@ function summary(result: BuildResult | null, error: string | null): string {
   if (error) return 'Not assembled'
   if (!result) return 'Assembling…'
   if (!result.ok) return 'Not assembled'
-  const size = result.program ? result.program.bytes.length - 2 : 0
+  const { program } = result
+  if (program && isCartridge(program.bytes))
+    return `Assembled ${program.name}, ${Math.round(program.bytes.length / 1024)}K, in ${Math.max(1, Math.round(result.ms))} ms`
+  const size = program ? program.bytes.length - 2 : 0
   return `Assembled ${size.toLocaleString()} bytes in ${Math.max(1, Math.round(result.ms))} ms`
 }

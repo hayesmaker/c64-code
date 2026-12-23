@@ -1,8 +1,14 @@
 import { assemble } from './assembler'
+import {
+  BuildListCache,
+  isBuildList,
+  programOf,
+  runBuildList,
+} from './build-list'
 import { basicUpstart, withLoadAddress } from './segments'
 import { parseBuildOptions } from '@/project/build-options'
 import { isText } from '@/project/project'
-import type { AssembleResult } from './types'
+import type { AssembleResult, OutputFile } from './types'
 import type { ProjectFile } from '@/project/project'
 
 export interface BuildRequest {
@@ -14,11 +20,14 @@ export interface BuildRequest {
 
 export interface BuildResult extends AssembleResult {
   /** The program to run and save; may come from .file rather than the source. */
-  program: { name: string; bytes: Uint8Array } | null
+  program: OutputFile | null
   ms: number
 }
 
-/** Assemble a project's files. */
+/** Lists assemble again only what a change affects. */
+const cache = new BuildListCache()
+
+/** Assemble a project's files, or do what its build list says. */
 export function buildProject({
   main,
   files,
@@ -28,27 +37,35 @@ export function buildProject({
   const encoder = new TextEncoder()
   const byPath = new Map(files.map((f) => [f.path, f]))
   const read = new Map<string, Uint8Array>()
-  const result = assemble({
-    ...parseBuildOptions(options).options,
-    main,
-    readFile: (path) => {
-      const known = read.get(path)
-      if (known) return known
-      const file = byPath.get(path)
-      if (!file) return undefined
-      const bytes = isText(file) ? encoder.encode(file.text) : file.bytes
-      read.set(path, bytes)
-      return bytes
-    },
-  })
-  const prgFile = result.files.find((f) => /\.prg$/i.test(f.name))
-  const name = main.replace(/^.*\//, '').replace(/\.[^.]*$/, '')
-  const program = result.prg
-    ? { name: `${name}.prg`, bytes: result.prg }
-    : prgFile
-      ? { name: prgFile.name.replace(/^.*\//, ''), bytes: prgFile.bytes }
-      : null
-  return { ...result, program, ms: performance.now() - started }
+  const readFile = (path: string) => {
+    const known = read.get(path)
+    if (known) return known
+    const file = byPath.get(path)
+    if (!file) return undefined
+    const bytes = isText(file) ? encoder.encode(file.text) : file.bytes
+    read.set(path, bytes)
+    return bytes
+  }
+  const settings = parseBuildOptions(options).options
+  if (isBuildList(main)) {
+    const paths = files.map((f) => f.path)
+    const list = runBuildList(
+      { main, paths, readFile, options: settings },
+      cache,
+    )
+    return { ...list, ms: performance.now() - started }
+  }
+  const result = assemble({ ...settings, main, readFile })
+  return {
+    ...result,
+    program: programOf(main, result),
+    ms: performance.now() - started,
+  }
+}
+
+/** Whether this is a cartridge (.crt), rather than a PRG. */
+export function isCartridge(bytes: Uint8Array): boolean {
+  return [...'C64 CARTRIDGE'].every((ch, i) => bytes.at(i) === ch.charCodeAt(0))
 }
 
 /**

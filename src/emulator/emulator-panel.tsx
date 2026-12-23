@@ -11,6 +11,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
+import { isCartridge } from '@/asm/build'
 import { DebugPanel } from '@/debug/debug-panel'
 import { Machine } from '@/debug/machine'
 import { guardSound } from '@/debug/sound-guard'
@@ -51,6 +52,7 @@ export function EmulatorPanel({
   onRestart,
   onClose,
 }: {
+  /** A PRG, or a cartridge (.crt). */
   prg: Uint8Array
   /** Goes up by one for each run. */
   run: number
@@ -130,7 +132,7 @@ export function EmulatorPanel({
           wasmUrl: WASM_URL,
           gameUrl: 'null',
           gameData: prg,
-          gameType: 'prg',
+          gameType: isCartridge(prg) ? 'crt' : 'prg',
           gameSource: 'program',
           renderer,
           audio: { workletUrl: WORKLET_URL },

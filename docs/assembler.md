@@ -11,6 +11,7 @@ so it runs in a worker, in tests, and later in the ports.
 | `values.ts`, `library.ts`            | Script values and built-in functions                   |
 | `segments.ts`                        | Memory blocks, segments, PRG output                    |
 | `assembler.ts`                       | Runs the program, pass after pass, until labels settle |
+| `build-list.ts`                      | Several programs in turn, for cartridges               |
 | `build.ts`, `worker.ts`, `client.ts` | Assembling a project in the background                 |
 
 ## Passes
@@ -30,8 +31,8 @@ the project.
 - `-libdir FOLDER`: another place to look for imported files
 - `:NAME=value`: read with `cmdLineVars.get("NAME")`
 
-Options about the files KickAssembler writes (`-odir`, `-symbolfile`…) are
-accepted and do nothing.
+`-odir` and `-symbolfile` are for [build lists](build-lists.md). Other options
+about the files KickAssembler writes are accepted and do nothing.
 
 ## Names, for the editor
 

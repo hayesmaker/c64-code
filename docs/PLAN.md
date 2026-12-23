@@ -37,5 +37,8 @@ Choices made along the way, open to change:
    changing registers or memory.
 5. **Ports**: to be planned when the web version is right.
 
+Programs made in several goes, such as cartridges, are explained in
+[build-lists.md](build-lists.md).
+
 What's left to do is in [TODO.md](TODO.md); assembler gaps are explained in
 [assembler.md](assembler.md).

@@ -113,16 +113,28 @@ await build({
   configFile: false,
   logLevel: 'error',
   publicDir: false,
+  resolve: { alias: { '@': join(repo, 'src') } },
   build: {
-    lib: { entry: 'src/asm/assembler.ts', formats: ['es'], fileName: 'asm' },
+    lib: { entry: 'scripts/asm-entry.ts', formats: ['es'], fileName: 'asm' },
     outDir: join(cache, 'bundle'),
     emptyOutDir: false,
     minify: false,
   },
 })
-const { assemble } = await import(
+const { assemble, buildProject, parseBuildList } = await import(
   pathToFileURL(join(cache, 'bundle/asm.js')).href
 )
+
+/** Build lists: every line assembled by KickAssembler, in turn, in one folder. */
+const lists = ['original', 'mod'].map((name) => ({
+  name: `list/rainbow-${name}`,
+  root: rainbow,
+  folders: [`packages/${name}`, 'orig/files', 'tools/kabutocrunch/src'],
+  extra: join(repo, 'docs/examples/rainbow-islands'),
+  main: `${name}.build`,
+  // Made by build.sh
+  needs: `packages/${name}/build`,
+}))
 
 /** Files the fixtures share: anything that isn't a test or its result. */
 const helpers = () =>
@@ -265,7 +277,82 @@ chosen.forEach((c, i) => {
       `${JSON.stringify(want.error ? { error: true } : { files: want.files }, null, 2)}\n`,
     )
 })
+async function checkList({ root, folders, extra, main }) {
+  const paths = folders
+    .flatMap((f) => walk(join(root, f)).map((p) => relative(root, p)))
+    .filter((p) => !p.endsWith('.crt'))
+  const files = [
+    ...paths.map((path) => ({ path, bytes: readFileSync(join(root, path)) })),
+    ...walk(extra).map((p) => ({
+      path: relative(extra, p),
+      bytes: readFileSync(p),
+    })),
+  ]
+  const got = buildProject({ main, files })
+  if (!got.program) {
+    const d = got.diagnostics.at(0)
+    return { got, problem: `ours fails: ${d?.file}:${d?.line} ${d?.message}` }
+  }
+  const byPath = new Map(files.map((f) => [f.path, f.bytes]))
+  const { steps } = parseBuildList({
+    main,
+    paths: files.map((f) => f.path),
+    readFile: (p) => byPath.get(p),
+    options: { defines: [], libDirs: [], vars: {} },
+  })
+  const hash = createHash('sha256').update(readFileSync(jar))
+  for (const f of files) hash.update(f.path).update(f.bytes)
+  const work = join(cache, 'work', `list-${hash.digest('hex').slice(0, 24)}`)
+  const saved = join(work, 'result.bin')
+  if (!existsSync(saved)) {
+    const src = join(work, 'src')
+    for (const f of files) {
+      mkdirSync(dirname(join(src, f.path)), { recursive: true })
+      writeFileSync(join(src, f.path), f.bytes)
+    }
+    let made
+    for (const { source, options } of steps) {
+      const out = join(src, options.outDir ?? dirname(source))
+      mkdirSync(out, { recursive: true })
+      await run(
+        'java',
+        [
+          ...['-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC', '-jar', jar],
+          ...[source, '-odir', out],
+          ...(options.symbolFile ? ['-symbolfile'] : []),
+          ...options.defines.flatMap((d) => ['-define', d]),
+          ...options.libDirs.flatMap((d) => ['-libdir', join(src, d)]),
+          ...Object.entries(options.vars).map(([k, v]) => `:${k}=${v}`),
+        ],
+        { cwd: src, maxBuffer: 1 << 26, timeout: 60_000 },
+      )
+      made = out
+    }
+    writeFileSync(saved, readFileSync(join(made, got.program.name)))
+  }
+  return {
+    got,
+    problem: difference(readFileSync(saved), Buffer.from(got.program.bytes)),
+  }
+}
+
+const chosenLists = lists.filter(
+  (l) =>
+    (!filter || l.name.includes(filter)) && existsSync(join(l.root, l.needs)),
+)
+const checked = await Promise.all(
+  chosenLists.map((l) =>
+    checkList(l).catch((e) => ({ problem: `KickAss fails: ${e.stdout ?? e}` })),
+  ),
+)
+checked.forEach(({ got, problem }, i) => {
+  if (problem) bad++
+  const time = got ? `${got.ms.toFixed(0)} ms` : ''
+  console.log(`${problem ? 'FAIL' : 'ok  '} ${chosenLists[i].name} ${time}`)
+  if (problem) console.log(`       ${problem}`)
+})
+const total = chosen.length + chosenLists.length
 console.log(
-  `${chosen.length - bad - known} of ${chosen.length} match KickAssembler, ${known} known gaps, ${bad} wrong`,
+  `${total - bad - known} of ${total} match KickAssembler, ${known} known gaps, ${bad} wrong`,
 )
 process.exit(bad ? 1 : 0)
