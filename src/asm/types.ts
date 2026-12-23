@@ -16,6 +16,8 @@ export interface Diagnostic extends Pos {
   message: string
   /** The file that can't be found, when that's the problem. */
   missing?: string
+  /** The program it was found in, when that isn't the main one. */
+  program?: string
 }
 
 export interface MemoryBlock {

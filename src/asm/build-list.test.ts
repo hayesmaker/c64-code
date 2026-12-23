@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildProject, isCartridge } from './build'
 import { runPrg } from '@/emulator/run-prg'
@@ -10,42 +12,15 @@ const project = (files: Record<string, string>, options?: string) => ({
 })
 
 /** An 8K cartridge that copies a program made by an earlier line and runs it. */
-const CARTRIDGE = {
-  'game.build': `// two programs
-src/part.asm -odir out -symbolfile
-cart.asm -libdir out
-`,
-  'src/part.asm': `* = $c000
-start: lda #$2a
-  sta $c100
-  jmp *
-`,
-  'cart.asm': `#import "part.sym"
-.encoding "ascii"
-.segmentdef Crt [start=0, outBin="game.crt"]
-.segmentdef Rom [start=$8000, max=$9fff]
-.segment Crt
-.text "C64 CARTRIDGE   "
-.byte 0,0,0,$40, 1,0, 0,0, 0,1, 0,0,0,0,0,0
-.text "TEST"
-.fill 28, 0
-.text "CHIP"
-.byte 0,0,$20,$10, 0,0, 0,0, $80,0, $20,0
-.segmentout [segments="Rom"]
-.segment Rom
-  .word cold, cold
-  .byte $c3, $c2, $cd, $38, $30
-cold: ldx #0
-!: lda part,x
-  sta start,x
-  inx
-  cpx #partEnd - part
-  bne !-
-  jmp start
-part: .import c64 "part.prg"
-partEnd: .fill $a000 - *, $ff
-`,
-}
+const CARTRIDGE = Object.fromEntries(
+  ['game.build', 'src/part.asm', 'cart.asm'].map((path) => [
+    path,
+    readFileSync(
+      join(import.meta.dirname, '__fixtures__/cartridge', path),
+      'utf8',
+    ),
+  ]),
+)
 
 describe('build lists', () => {
   it('makes a cartridge from several programs, and it runs', async () => {

@@ -121,23 +121,32 @@ await build({
     minify: false,
   },
 })
-const { assemble, buildProject, parseBuildList } = await import(
+const { assemble, buildProject, buildScript } = await import(
   pathToFileURL(join(cache, 'bundle/asm.js')).href
 )
 
 /**
- * Build lists: every line assembled by KickAssembler, in turn, in one folder.
- * Skipped where the lists aren't there: they're not in the repo.
+ * Build lists: done by KickAssembler with the build.sh that Export writes.
+ * Rainbow Islands' are skipped where they aren't there: they're not in the repo.
  */
-const lists = ['original', 'mod'].map((name) => ({
-  name: `list/rainbow-${name}`,
-  root: rainbow,
-  folders: [`packages/${name}`, 'orig/files', 'tools/kabutocrunch/src'],
-  extra: join(repo, 'local/rainbow-islands'),
-  main: `${name}.build`,
-  // Made by build.sh
-  needs: `packages/${name}/build`,
-}))
+const lists = [
+  {
+    name: 'list/cartridge',
+    root: join(fixtures, 'cartridge'),
+    folders: ['.'],
+    main: 'game.build',
+    needs: '.',
+  },
+  ...['original', 'mod'].map((name) => ({
+    name: `list/rainbow-${name}`,
+    root: rainbow,
+    folders: [`packages/${name}`, 'orig/files', 'tools/kabutocrunch/src'],
+    extra: join(repo, 'local/rainbow-islands'),
+    main: `${name}.build`,
+    // Made by build.sh
+    needs: `packages/${name}/build`,
+  })),
+]
 
 /** Files the fixtures share: anything that isn't a test or its result. */
 const helpers = () =>
@@ -280,13 +289,19 @@ chosen.forEach((c, i) => {
       `${JSON.stringify(want.error ? { error: true } : { files: want.files }, null, 2)}\n`,
     )
 })
+/** Text files as text, which is where the build list is looked for. */
+const asSource = ({ path, bytes }) =>
+  /\.(build|sh)$/.test(path)
+    ? { path, text: new TextDecoder().decode(bytes) }
+    : { path, bytes }
+
 async function checkList({ root, folders, extra, main }) {
   const paths = folders
     .flatMap((f) => walk(join(root, f)).map((p) => relative(root, p)))
     .filter((p) => !p.endsWith('.crt'))
   const files = [
     ...paths.map((path) => ({ path, bytes: readFileSync(join(root, path)) })),
-    ...walk(extra).map((p) => ({
+    ...(extra ? walk(extra) : []).map((p) => ({
       path: relative(extra, p),
       bytes: readFileSync(p),
     })),
@@ -296,15 +311,11 @@ async function checkList({ root, folders, extra, main }) {
     const d = got.diagnostics.at(0)
     return { got, problem: `ours fails: ${d?.file}:${d?.line} ${d?.message}` }
   }
-  const byPath = new Map(files.map((f) => [f.path, f.bytes]))
-  const { steps } = parseBuildList({
-    main,
-    paths: files.map((f) => f.path),
-    readFile: (p) => byPath.get(p),
-    options: { defines: [], libDirs: [], vars: {} },
-  })
+  const project = { main, files: files.map(asSource) }
+  const script = buildScript(project)
   const hash = createHash('sha256').update(readFileSync(jar))
-  for (const f of files) hash.update(f.path).update(f.bytes)
+  for (const f of [...files, { path: '', bytes: script.text }])
+    hash.update(f.path).update(f.bytes)
   const work = join(cache, 'work', `list-${hash.digest('hex').slice(0, 24)}`)
   const saved = join(work, 'result.bin')
   if (!existsSync(saved)) {
@@ -313,25 +324,20 @@ async function checkList({ root, folders, extra, main }) {
       mkdirSync(dirname(join(src, f.path)), { recursive: true })
       writeFileSync(join(src, f.path), f.bytes)
     }
-    let made
-    for (const { source, options } of steps) {
-      const out = join(src, options.outDir ?? dirname(source))
-      mkdirSync(out, { recursive: true })
-      await run(
-        'java',
-        [
-          ...['-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC', '-jar', jar],
-          ...[source, '-odir', out],
-          ...(options.symbolFile ? ['-symbolfile'] : []),
-          ...options.defines.flatMap((d) => ['-define', d]),
-          ...options.libDirs.flatMap((d) => ['-libdir', join(src, d)]),
-          ...Object.entries(options.vars).map(([k, v]) => `:${k}=${v}`),
-        ],
-        { cwd: src, maxBuffer: 1 << 26, timeout: 60_000 },
-      )
-      made = out
-    }
-    writeFileSync(saved, readFileSync(join(made, got.program.name)))
+    writeFileSync(join(src, script.path), script.text)
+    await run('sh', [script.path], {
+      cwd: src,
+      env: {
+        ...process.env,
+        KICKASS: jar,
+        JAVA_TOOL_OPTIONS: '-XX:TieredStopAtLevel=1 -XX:+UseSerialGC',
+      },
+      maxBuffer: 1 << 26,
+      timeout: 300_000,
+    })
+    const last = /^ *assemble \S+ "\$top"(?:\/(\S*))?/gm
+    const folder = [...script.text.matchAll(last)].at(-1)[1] ?? ''
+    writeFileSync(saved, readFileSync(join(src, folder, got.program.name)))
   }
   return {
     got,
@@ -342,7 +348,7 @@ async function checkList({ root, folders, extra, main }) {
 const chosenLists = lists.filter(
   (l) =>
     (!filter || l.name.includes(filter)) &&
-    existsSync(l.extra) &&
+    (!l.extra || existsSync(l.extra)) &&
     existsSync(join(l.root, l.needs)),
 )
 const checked = await Promise.all(

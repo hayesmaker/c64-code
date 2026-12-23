@@ -26,10 +26,13 @@ interface FileTreeProps {
   active: string
   /** Files with errors in them. */
   broken: ReadonlySet<string>
+  /** C64-Pad assets, which can be shown. */
+  assets: ReadonlySet<string>
   onOpen: (path: string) => void
   onRename: (path: string) => void
   onDelete: (path: string) => void
   onMakeMain: (path: string) => void
+  onShow: (path: string) => void
 }
 
 /** Whether both would look the same: what is in the files doesn't matter. */
@@ -38,6 +41,8 @@ function looksSame(a: FileTreeProps, b: FileTreeProps): boolean {
     a.active === b.active &&
     a.project.main === b.project.main &&
     a.broken.size === b.broken.size &&
+    a.assets.size === b.assets.size &&
+    [...a.assets].every((path) => b.assets.has(path)) &&
     [...a.broken].every((path) => b.broken.has(path)) &&
     (a.project.files === b.project.files ||
       (a.project.files.length === b.project.files.length &&
@@ -57,10 +62,12 @@ export const FileTree = memo(function FileTree({
   project,
   active,
   broken,
+  assets,
   onOpen,
   onRename,
   onDelete,
   onMakeMain,
+  onShow,
 }: FileTreeProps) {
   /** Folders opened or closed by hand. */
   const [set, setSet] = useState<Record<string, boolean>>({})
@@ -144,6 +151,11 @@ export const FileTree = memo(function FileTree({
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="start">
+                          {assets.has(f.path) && (
+                            <DropdownMenuItem onSelect={() => onShow(f.path)}>
+                              Show on the C64
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuItem
                             disabled={main || !isText(f)}
                             onSelect={() => onMakeMain(f.path)}

@@ -1,6 +1,15 @@
-import { baseName, createProject, isText, setText } from '@/project/project'
+import { crc32 } from '@/platform/zip'
+import {
+  baseName,
+  findFile,
+  createProject,
+  isText,
+  setText,
+} from '@/project/project'
 import { bestView, isEmpty } from './drawn'
-import { planImport } from './import-pad'
+import { planImport, readManifests, rememberMain } from './import-pad'
+import { readAssets } from './project-assets'
+import type { PadFolder } from './project-assets'
 import type { Project } from '@/project/project'
 import type { PlannedAsset } from './import-pad'
 import type { PadCharset, PadMap, PadProject, PadSpriteSet } from './pad-file'
@@ -43,10 +52,110 @@ export function withStarter(
 ): Project {
   const plan = planImport(project, pad)
   const here = plan.assets.filter((a) => a.state === 'same')
-  const folder = plan.folder.slice(
-    project.main.length - baseName(project.main).length,
+  return putStarter(
+    project,
+    { name: pad.name, folder: plan.folder, assets: here },
+    show,
   )
-  return setText(project, project.main, starter(pad.name, folder, here, show))
+}
+
+function putStarter(project: Project, pad: PadFolder, show?: string): Project {
+  const { main } = project
+  const text = starter(pad.name, fromMain(project, pad), pad.assets, show)
+  return rememberMain(setText(project, main, text), pad.folder, {
+    path: main,
+    crc: checksum(text),
+  })
+}
+
+/** The folder as the main file would import from it. */
+function fromMain({ main }: Project, { folder }: PadFolder): string {
+  const here = main.slice(0, -baseName(main).length)
+  return folder.startsWith(here) ? folder.slice(here.length) : folder
+}
+
+/** Whichever part of the map it shows. */
+const checksum = (text: string) =>
+  crc32(
+    new TextEncoder().encode(
+      text.replace(/^(\.const (?:LEFT|TOP) = )\d+/gm, '$1'),
+    ),
+  )
+
+/** Whether the main file is a program made here, that nobody has changed. */
+export function isStarter(project: Project): boolean {
+  const main = findFile(project, project.main)
+  return (
+    !!main &&
+    isText(main) &&
+    readManifests(project).some(
+      (m) => m.main?.path === main.path && m.main.crc === checksum(main.text),
+    )
+  )
+}
+
+/** The C64-Pad asset a file is, with the others it came with. */
+function assetAt(project: Project, path: string) {
+  for (const pad of readAssets(project)) {
+    const found = pad.assets.find((a) => a.files[0].path === path)
+    if (!found) continue
+    const { asset } = found
+    if (asset.kind !== 'charset' || asset.mode !== 'bitmap')
+      return { pad, found }
+    // Tiles are only something to look at in a map.
+    const map = pad.assets.find(
+      ({ asset: a }) =>
+        a.kind === 'map' && a.charset.id === asset.id && !isEmpty(a),
+    )
+    if (map) return { pad, found: map }
+    throw new Error(`No map uses the tiles of “${asset.name}” yet`)
+  }
+  throw new Error('This isn’t a C64-Pad asset that can be shown')
+}
+
+/** Put a program in the main file that shows this asset, and more if it fits. */
+export function showInMain(project: Project, path: string): Project {
+  const { pad, found } = assetAt(project, path)
+  mustFit(pad, found)
+  return putStarter(project, pad, found.asset.id)
+}
+
+/** A program that shows one asset, beside the project's own. */
+export function viewer(
+  project: Project,
+  path: string,
+): { main: string; files: Project['files']; shows: string } {
+  const { pad, found } = assetAt(project, path)
+  const assets = mustFit(pad, found)
+  const here = project.main.slice(0, -baseName(project.main).length)
+  let main = `${here}c64pad-view.asm`
+  while (findFile(project, main)) main = main.replace(/\.asm$/, '-.asm')
+  const text = starter(pad.name, fromMain(project, pad), assets, found.asset.id)
+  const kinds = { map: 'map', charset: 'charset', sprites: 'sprites' }
+  return {
+    main,
+    files: [...project.files, { path: main, text }],
+    shows: `the ${kinds[found.asset.kind]} “${found.asset.name}”${isEmpty(found.asset) ? ', which is empty' : ''}`,
+  }
+}
+
+/** What it takes to show an asset; an error if that can't be done. */
+function mustFit(pad: PadFolder, found: PlannedAsset): Array<PlannedAsset> {
+  const { asset } = found
+  const assets = pad.assets.filter(
+    (a) =>
+      a === found || (asset.kind === 'map' && a.asset.id === asset.charset.id),
+  )
+  const scene = choose(assets, asset.id)
+  if (
+    ![scene.map, scene.charset, scene.sprites].some((s) => s?.asset === asset)
+  )
+    throw new Error(
+      asset.kind === 'sprites'
+        ? `The first 8 sprites of “${asset.name}” are empty`
+        : `“${asset.name}” is too big to show by itself in the C64’s memory`,
+    )
+  return assets
 }
 
 function starter(
@@ -160,11 +269,16 @@ function choose(assets: Array<PlannedAsset>, show?: string): Scene {
     else if (a.asset.sprites.slice(0, 8).some((s) => s.data.some(Boolean)))
       sets.push(as(a, a.asset))
   }
-  const rank = ({ asset }: Planned<PadMap | PadCharset>) =>
+  const rank = ({ asset }: Planned<PadMap | PadCharset | PadSpriteSet>) =>
     asset.id === show ? 0 : isEmpty(asset) ? 2 : 1
   maps.sort((a, b) => rank(a) - rank(b))
   charsets.sort((a, b) => rank(a) - rank(b))
+  sets.sort((a, b) => rank(a) - rank(b))
   const scenes: Array<Scene> = [
+    // A charset that was asked for goes before every map.
+    ...charsets
+      .filter((c) => c.asset.id === show && c.asset.mode !== 'bitmap')
+      .map((charset) => ({ charset })),
     ...maps.flatMap((map) => {
       const charset = charsets.find((c) => c.asset.id === map.asset.charset.id)
       return charset ? [{ map, charset }] : []

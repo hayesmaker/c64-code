@@ -1,0 +1,3 @@
+// two programs
+src/part.asm -odir out -symbolfile
+cart.asm -libdir out

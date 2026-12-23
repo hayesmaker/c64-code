@@ -2,16 +2,9 @@
 
 Not started unless it says so. What is finished is in [PLAN.md](PLAN.md).
 
-## Editor
-
-- [ ] Check every program of a project without a [build list](build-lists.md)
-
 ## Running
 
 - [ ] Disks (`.d64`)
-- [ ] Export a `build.sh` along with a project that has a
-      [build list](build-lists.md), so it can be built with KickAssembler outside
-      the editor
 
 ## Debugger
 

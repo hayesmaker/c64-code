@@ -21,6 +21,15 @@ interface Remembered {
   label: string
   /** Checksum of the .asm as it was made, to tell if someone changed it. */
   crc: number
+  /** For a map: the id of its charset. */
+  charset?: string
+}
+
+/** The program made to show the assets. */
+interface Main {
+  path: string
+  /** Checksum of it as it was made, to tell if someone changed it. */
+  crc: number
 }
 
 export interface PlannedAsset {
@@ -39,6 +48,7 @@ export interface ImportPlan {
   /** Labels of assets here that C64-Pad no longer has. Their files stay. */
   gone: Array<string>
   remembered: Array<Remembered>
+  main?: Main
 }
 
 /** What adding a C64-Pad project would do. */
@@ -85,6 +95,7 @@ export function planImport(project: Project, pad: PadProject): ImportPlan {
     pad,
     folder,
     remembered,
+    main: before?.main,
     gone: remembered
       .filter((r) => !ids.has(r.id) && present(r))
       .map((r) => r.label),
@@ -118,6 +129,7 @@ export function applyImport(
       id: asset.id,
       label,
       crc: checksum(files[0]),
+      ...(asset.kind === 'map' && { charset: asset.charset.id }),
     })),
   ].sort((a, b) => (a.label < b.label ? -1 : 1))
   const manifest = {
@@ -127,6 +139,7 @@ export function applyImport(
       'Keep this file: it lets C64-Code update these assets when their C64-Pad project is added again.',
     project: { id: plan.pad.id, name: plan.pad.name },
     assets,
+    ...(plan.main && { main: plan.main }),
   }
   return putFiles(project, [
     ...chosen.flatMap((a) => a.files),
@@ -160,30 +173,80 @@ function newFolder(project: Project, here: string, pad: PadProject): string {
   }
 }
 
-function findManifest(
-  project: Project,
-  id: string,
-): { folder: string; assets: Array<Remembered> } | undefined {
-  for (const f of project.files) {
-    if (baseName(f.path) !== PAD_MANIFEST || !isText(f)) continue
+const findManifest = (project: Project, id: string) =>
+  readManifests(project).find((m) => m.id === id)
+
+interface Manifest {
+  /** C64-Pad's id of the project. */
+  id: string
+  name: string
+  folder: string
+  path: string
+  assets: Array<Remembered>
+  main?: Main
+}
+
+/** The C64-Pad projects that a project has assets of. */
+export function readManifests(
+  project: Pick<Project, 'files'>,
+): Array<Manifest> {
+  return project.files.flatMap((f) => {
+    if (baseName(f.path) !== PAD_MANIFEST || !isText(f)) return []
     try {
       const raw = JSON.parse(f.text) as {
         format?: unknown
-        project?: { id?: unknown }
+        project?: { id?: unknown; name?: unknown }
         assets?: Array<Partial<Remembered>>
+        main?: Partial<Main>
       }
-      if (raw.format !== FORMAT || raw.project?.id !== id) continue
-      return {
-        folder: f.path.slice(0, -PAD_MANIFEST.length),
-        assets: (raw.assets ?? []).flatMap(({ id: asset, label, crc }) =>
-          typeof asset === 'string' && /^[a-z_][a-z0-9_]*$/.test(label ?? '')
-            ? [{ id: asset, label: label ?? '', crc: crc ?? 0 }]
-            : [],
-        ),
-      }
+      const id = raw.project?.id
+      if (raw.format !== FORMAT || typeof id !== 'string') return []
+      const { path, crc: made } = raw.main ?? {}
+      return [
+        {
+          id,
+          name:
+            typeof raw.project?.name === 'string'
+              ? raw.project.name.replace(/\s+/g, ' ')
+              : 'C64-Pad',
+          folder: f.path.slice(0, -PAD_MANIFEST.length),
+          path: f.path,
+          assets: (raw.assets ?? []).flatMap(
+            ({ id: asset, label, crc, charset }) =>
+              typeof asset === 'string' &&
+              /^[a-z_][a-z0-9_]*$/.test(label ?? '')
+                ? [
+                    {
+                      id: asset,
+                      label: label ?? '',
+                      crc: crc ?? 0,
+                      ...(typeof charset === 'string' && { charset }),
+                    },
+                  ]
+                : [],
+          ),
+          ...(typeof path === 'string' &&
+            typeof made === 'number' && { main: { path, crc: made } }),
+        },
+      ]
     } catch {
       // Not ours, or broken: as if it wasn't there.
+      return []
     }
-  }
-  return undefined
+  })
+}
+
+/** Remember that a program was made for this file, and what it was like. */
+export function rememberMain(
+  project: Project,
+  folder: string,
+  main: Main,
+): Project {
+  const path = `${folder}${PAD_MANIFEST}`
+  const f = findFile(project, path)
+  if (!f || !isText(f)) return project
+  const manifest = JSON.parse(f.text) as Record<string, unknown>
+  return putFiles(project, [
+    { path, text: `${JSON.stringify({ ...manifest, main }, null, 2)}\n` },
+  ])
 }

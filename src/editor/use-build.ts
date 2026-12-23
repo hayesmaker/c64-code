@@ -6,6 +6,9 @@ import type { Project } from '@/project/project'
 /** Quiet time after typing before the project is assembled. */
 const DELAY = 200
 
+/** Milliseconds for the project's other programs at a time, so typing isn't held up. */
+const OTHERS = 1000
+
 /** Assembles something else than the project as it is, to see how it goes. */
 export async function buildAside(request: BuildRequest): Promise<BuildResult> {
   const builder = new Builder()
@@ -34,7 +37,12 @@ export function useBuild(project: Project) {
 
   const build = useCallback(async () => {
     try {
-      const r = await builder.current?.build({ files, main, options })
+      const r = await builder.current?.build({
+        files,
+        main,
+        options,
+        others: OTHERS,
+      })
       if (!r || !builder.current) return null
       setResult(r)
       setError(null)
@@ -49,6 +57,11 @@ export function useBuild(project: Project) {
     const timer = setTimeout(() => void build(), DELAY)
     return () => clearTimeout(timer)
   }, [build])
+
+  // Go on with those there was no time for.
+  useEffect(() => {
+    if (result?.others?.left) void build()
+  }, [result, build])
 
   return { result, error, build }
 }

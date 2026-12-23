@@ -26,12 +26,12 @@ interface Request {
   options: BuildOptions
 }
 
-interface Step {
+export interface Step {
   source: string
   options: BuildOptions
 }
 
-interface Done {
+export interface Done {
   /** Every file it looked for, and what it found. */
   reads: Map<string, Uint8Array | undefined>
   result: AssembleResult
@@ -120,7 +120,7 @@ export function programOf(
 
 const stem = (path: string) => path.replace(/^.*\//, '').replace(/\.[^.]*$/, '')
 
-function run(step: Step, read: Request['readFile']): Done {
+export function run(step: Step, read: Request['readFile']): Done {
   const reads: Done['reads'] = new Map()
   const { source, options } = step
   const result = assemble({
@@ -153,7 +153,7 @@ function run(step: Step, read: Request['readFile']): Done {
   }
 }
 
-function isCurrent(done: Done, read: Request['readFile']): boolean {
+export function isCurrent(done: Done, read: Request['readFile']): boolean {
   for (const [path, was] of done.reads) {
     const now = read(path)
     if (was === now) continue
@@ -163,11 +163,21 @@ function isCurrent(done: Done, read: Request['readFile']): boolean {
   return true
 }
 
+/** A line of a build list, for the programs it stands for. */
+export interface ListLine {
+  /** The source file from the top of the project, perhaps with * and ?. */
+  pattern: string
+  many: boolean
+  options: BuildOptions
+}
+
 export function parseBuildList({ main, paths, readFile, options }: Request): {
   steps: Array<Step>
+  lines: Array<ListLine>
   diagnostics: Array<Diagnostic>
 } {
   const steps: Array<Step> = []
+  const read: Array<ListLine> = []
   const diagnostics: Array<Diagnostic> = []
   const lines = new TextDecoder().decode(readFile(main)).split(/\r?\n/)
   lines.forEach((text, i) => {
@@ -197,7 +207,8 @@ export function parseBuildList({ main, paths, readFile, options }: Request): {
       return
     }
     const pattern = joinPath('', named) ?? named
-    const sources = /[*?]/.test(pattern)
+    const many = /[*?]/.test(pattern)
+    const sources = many
       ? paths.filter((p) => matcher(pattern).test(p)).sort()
       : paths.filter((p) => p === pattern)
     if (!sources.length) {
@@ -210,18 +221,16 @@ export function parseBuildList({ main, paths, readFile, options }: Request): {
       wrong('A build list can’t use another one')
       return
     }
-    for (const source of sources)
-      steps.push({
-        source,
-        options: {
-          ...own.options,
-          defines: [...options.defines, ...own.options.defines],
-          libDirs: [...own.options.libDirs, ...options.libDirs],
-          vars: { ...options.vars, ...own.options.vars },
-        },
-      })
+    const all = {
+      ...own.options,
+      defines: [...options.defines, ...own.options.defines],
+      libDirs: [...own.options.libDirs, ...options.libDirs],
+      vars: { ...options.vars, ...own.options.vars },
+    }
+    read.push({ pattern, many, options: all })
+    for (const source of sources) steps.push({ source, options: all })
   })
-  return { steps, diagnostics }
+  return { steps, lines: read, diagnostics }
 }
 
 /** `*` and `?` as in a shell: they stay within a folder. */
@@ -233,10 +242,10 @@ function matcher(pattern: string): RegExp {
   return new RegExp(`^${source}$`)
 }
 
-const where = (p: { file: string; line: number; col: number }) =>
+export const where = (p: { file: string; line: number; col: number }) =>
   `${p.file}:${p.line}:${p.col}`
 
-function unique<T>(items: Array<T>, key: (item: T) => string): Array<T> {
+export function unique<T>(items: Array<T>, key: (item: T) => string): Array<T> {
   const seen = new Set<string>()
   return items.filter((item) => {
     const k = key(item)
@@ -245,7 +254,7 @@ function unique<T>(items: Array<T>, key: (item: T) => string): Array<T> {
 }
 
 /** Several programs' names as one; what they both import counts once. */
-function merge(results: Array<AssembleResult>): AssembleResult {
+export function merge(results: Array<AssembleResult>): AssembleResult {
   const definitions: Array<Definition> = []
   const known = new Map<string, number>()
   const references = results.flatMap((r) => {

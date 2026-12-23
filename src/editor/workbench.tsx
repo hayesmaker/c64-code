@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react'
+import { isBuildList } from '@/asm/build-list'
 import { canStart, isCartridge, runnable } from '@/asm/build'
 import {
   addFile,
@@ -32,12 +33,15 @@ import {
 } from '@/project/project'
 import { PadDialog } from '@/c64pad/pad-dialog'
 import { isPadFile, readPadFile } from '@/c64pad/pad-file'
+import { assetPaths, readAssets } from '@/c64pad/project-assets'
+import { isStarter, showInMain, viewer } from '@/c64pad/starter'
 import { SourceMap, toggle } from '@/debug/source-map'
 import { useStoredBreakpoints } from '@/debug/use-breakpoints'
 import { useStoredWatches } from '@/debug/use-watches'
 import { parseBuildOptions } from '@/project/build-options'
 import { foldersWith, withLibDir } from '@/project/find-missing'
 import { exportZip } from '@/project/archive'
+import { buildScript } from '@/project/build-script'
 import { useCurrentProject } from '@/storage/use-current-project'
 import { readFiles } from '@/platform/read-files'
 import { safeFileName, saveFile } from '@/platform/save-file'
@@ -104,6 +108,8 @@ type DialogState =
   | { kind: 'options' }
   | { kind: 'rename'; path: string }
   | { kind: 'delete'; path: string }
+  /** Replace what's in the main file with a program that shows an asset. */
+  | { kind: 'show'; path: string }
   | null
 
 /** The project page: files, code, build results and the C64. */
@@ -118,6 +124,8 @@ export function Workbench() {
     prg: Uint8Array
     run: number
     note?: string
+    /** It shows an asset, rather than being the project's program. */
+    viewing: boolean
     /** What was built, to tell if the code has changed since. */
     files: Project['files']
     options: string | undefined
@@ -201,6 +209,9 @@ export function Workbench() {
       showToast('Fix the problems first, then run it')
       return
     }
+    start(r)
+  }
+  const start = (r: BuildResult, showing?: string) => {
     if (!r.program) {
       showToast('There is no code to run yet')
       return
@@ -230,14 +241,40 @@ export function Workbench() {
       map: new SourceMap(r.lines),
       symbols: r.symbols,
       breaks: r.breakpoints,
+      viewing: showing !== undefined,
       prg,
       run: (c?.run ?? 0) + 1,
-      note:
-        sys === undefined
+      note: showing
+        ? `This is ${showing}. Run goes back to your program.`
+        : sys === undefined
           ? undefined
           : `There is no BASIC start line, so this runs SYS ${sys} (the first byte). Use BasicUpstart2 to choose where it starts.`,
     }))
   }
+  const show = async (path: string) => {
+    try {
+      const { main, files, shows } = viewer(project, path)
+      const r = await buildAside({ main, files })
+      const wrong = r.diagnostics.at(0)
+      if (r.ok) start(r, shows)
+      else
+        showToast(
+          `Can’t show it: ${wrong ? `${wrong.message} (${wrong.file}:${wrong.line})` : 'it doesn’t assemble'}`,
+          6000,
+        )
+    } catch (e) {
+      showToast((e as Error).message, 6000)
+    }
+  }
+  // The file list keeps the handlers of an earlier render.
+  const latestShow = useRef(show)
+  latestShow.current = show
+  const putInMain = (path: string) => {
+    if (!change((p) => showInMain(p, path))) return
+    open(project.main)
+    showToast(`Run shows it now, from ${project.main}`, 4000)
+  }
+
   /** Keys that work wherever the cursor is. True: it was for us. */
   const press = (e: KeyboardEvent): boolean => {
     const m = machine.current
@@ -279,6 +316,10 @@ export function Workbench() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  const assets = useMemo(
+    () => assetPaths({ files: project.files }),
+    [project.files],
+  )
   const diagnostics = useMemo(() => result?.diagnostics ?? [], [result])
   const broken = useMemo(
     () =>
@@ -392,7 +433,8 @@ export function Workbench() {
     setBuildTab('uses')
   }
   const startRename = async (at: Place) => {
-    const built = await build()
+    let built = await build()
+    while (built?.others?.left) built = await build()
     if (!built?.ok) {
       showToast('Fix the problems first, then rename it')
       return
@@ -410,7 +452,7 @@ export function Workbench() {
     const files = renamed(from.files, places, plan.name, to)
     let after: BuildResult
     try {
-      after = await buildAside({ files, main, options })
+      after = await buildAside({ files, main, options, others: Infinity })
     } catch (e) {
       return (e as Error).message
     }
@@ -426,7 +468,8 @@ export function Workbench() {
       })),
     )
     // What's running is the same program, so it still matches the code.
-    if (c64 && !stale) setC64({ ...c64, files, symbols: after.symbols })
+    if (c64 && !stale && !c64.viewing)
+      setC64({ ...c64, files, symbols: after.symbols })
     setUses(null)
     if (buildTab === 'uses') setBuildTab('problems')
     const count = new Set(places.map((p) => p.file)).size
@@ -477,15 +520,21 @@ export function Workbench() {
                   </DropdownMenuItem>
                 ))}
               <DropdownMenuItem
-                onSelect={() =>
+                onSelect={() => {
                   saveFile(
                     `${safeFileName(project.name)}.zip`,
                     exportZip(project),
                     'application/zip',
                   )
-                }
+                  if (isBuildList(project.main) && !buildScript(project))
+                    showToast(
+                      `There’s no build.sh in the zip: ${project.main} has a mistake in it`,
+                      6000,
+                    )
+                }}
               >
-                Whole project (.zip)
+                Whole project (.zip
+                {isBuildList(project.main) && ', with a build.sh'})
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -548,6 +597,8 @@ export function Workbench() {
               project={project}
               active={active}
               broken={broken}
+              assets={assets}
+              onShow={(path) => void latestShow.current(path)}
               onOpen={open}
               onRename={(path) => setDialog({ kind: 'rename', path })}
               onDelete={(path) => setDialog({ kind: 'delete', path })}
@@ -599,6 +650,37 @@ export function Workbench() {
                 </div>
               ))}
             </div>
+            {assets.has(active) && (
+              <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-rule-soft px-3 py-1.5 text-sm">
+                <AssetPicker
+                  project={project}
+                  active={active}
+                  onPick={(path) => {
+                    open(path)
+                    // Looking through them: go on with the next.
+                    if (c64?.viewing) void show(path)
+                  }}
+                />
+                {!isBuildList(project.main) && (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    title={`Make ${project.main} a program that shows this`}
+                    onClick={() =>
+                      isStarter(project)
+                        ? putInMain(active)
+                        : setDialog({ kind: 'show', path: active })
+                    }
+                  >
+                    Use in {baseName(project.main)}
+                  </Button>
+                )}
+                <Button size="xs" onClick={() => void show(active)}>
+                  <Play aria-hidden="true" className="fill-current" /> Show on
+                  the C64
+                </Button>
+              </div>
+            )}
             <div className="min-h-0 flex-1">
               {file && isText(file) ? (
                 <CodeEditor
@@ -680,7 +762,7 @@ export function Workbench() {
                     prg={c64.prg}
                     run={c64.run}
                     note={
-                      stale
+                      stale && !c64.viewing
                         ? 'The code has changed since this was run. Run it again (Ctrl+Enter) to match it up.'
                         : c64.note
                     }
@@ -762,6 +844,14 @@ export function Workbench() {
         }}
       />
       <ConfirmDialog
+        open={dialog?.kind === 'show'}
+        onOpenChange={(o) => !o && setDialog(null)}
+        title={`Replace what’s in ${project.main}?`}
+        description="It becomes a program that shows this, instead of the code that’s there now. Undo (Ctrl+Z) in that file brings it back, until you leave this page."
+        confirmLabel="Replace"
+        onConfirm={() => dialog?.kind === 'show' && putInMain(dialog.path)}
+      />
+      <ConfirmDialog
         open={dialog?.kind === 'delete'}
         onOpenChange={(o) => !o && setDialog(null)}
         title="Delete file?"
@@ -775,6 +865,48 @@ export function Workbench() {
         }
       />
     </div>
+  )
+}
+
+/** The C64-Pad assets, to go from one to another. */
+function AssetPicker({
+  project,
+  active,
+  onPick,
+}: {
+  project: Project
+  active: string
+  onPick: (path: string) => void
+}) {
+  const { files } = project
+  const pads = useMemo(() => readAssets({ files }), [files])
+  const kinds = { map: 'Maps', charset: 'Charsets', sprites: 'Sprites' }
+  const all = pads.flatMap((p) => p.assets)
+  return (
+    <label className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
+      <span className="shrink-0">From C64-Pad</span>
+      <select
+        aria-label="C64-Pad asset"
+        className="h-6 max-w-64 min-w-0 rounded border border-input bg-paper px-1 text-foreground"
+        value={active}
+        onChange={(e) => onPick(e.target.value)}
+      >
+        {Object.entries(kinds).map(([kind, title]) => {
+          const group = all.filter((a) => a.asset.kind === kind)
+          return (
+            group.length > 0 && (
+              <optgroup key={kind} label={title}>
+                {group.map(({ asset, files: [asm] }) => (
+                  <option key={asm.path} value={asm.path}>
+                    {asset.name}
+                  </option>
+                ))}
+              </optgroup>
+            )
+          )
+        })}
+      </select>
+    </label>
   )
 }
 

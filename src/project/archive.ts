@@ -1,5 +1,6 @@
 import { zipFiles } from '@/platform/zip'
 import { unzip } from '@/platform/unzip'
+import { buildScript, isBuildScript } from './build-script'
 import {
   ProjectError,
   cleanPath,
@@ -28,11 +29,15 @@ export function exportZip(project: Project): Uint8Array {
     null,
     2,
   )
+  const script = buildScript(project)
   return zipFiles([
     { name: MANIFEST, data: `${manifest}\n` },
     ...project.files
-      .filter((f) => f.path !== MANIFEST)
+      .filter((f) => f.path !== MANIFEST && !isBuildScript(f))
       .map((f) => ({ name: f.path, data: isText(f) ? f.text : f.bytes })),
+    ...(script
+      ? [{ name: script.path, data: script.text, executable: true }]
+      : []),
   ])
 }
 
@@ -62,6 +67,8 @@ export async function importProject(
   const all: Array<ProjectFile> = inside
     .filter((f) => f.path !== MANIFEST)
     .map((f) => fileFromBytes(f.path, f.bytes))
+    // Made again by every export
+    .filter((f) => !isBuildScript(f))
   if (all.length && all.every((f) => /\.c64pad$/i.test(f.path)))
     throw new ProjectError(
       'There are only C64-Pad projects in this. Import one .c64pad file by itself to start a project from it.',

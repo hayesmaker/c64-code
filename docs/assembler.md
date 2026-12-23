@@ -12,6 +12,7 @@ so it runs in a worker, in tests, and later in the ports.
 | `segments.ts`                        | Memory blocks, segments, PRG output                    |
 | `assembler.ts`                       | Runs the program, pass after pass, until labels settle |
 | `build-list.ts`                      | Several programs in turn, for cartridges               |
+| `other-programs.ts`                  | Checks a project's programs besides the main one       |
 | `build.ts`, `worker.ts`, `client.ts` | Assembling a project in the background                 |
 
 ## Passes
