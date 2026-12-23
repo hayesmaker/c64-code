@@ -4,6 +4,7 @@ import { parse } from './parser'
 import { CPUS } from './opcodes'
 import { ENCODINGS, encodeChar } from './encoding'
 import { Scope } from './scope'
+import { DISK_DEFAULTS, formatOf, makeDisk, typeByte } from './disk'
 import { Segment, basicUpstart, flatten, withLoadAddress } from './segments'
 import {
   ArgValue,
@@ -19,6 +20,7 @@ import {
   typeName,
 } from './values'
 import { BUILTINS, CONSTANTS, bits, callMethod, num, operate } from './library'
+import type { DiskFile } from './disk'
 import type { Encoding } from './encoding'
 import type { Mode, OpcodeTable } from './opcodes'
 import type { ArgMode, Expr, Operand, Param, Stmt } from './ast'
@@ -216,6 +218,8 @@ class Pass {
   private readonly breakpoints: Array<number> = []
   private readonly outFiles: Array<{
     params: Array<Param>
+    /** For .disk: its files' settings. */
+    disk?: Array<Array<Param>>
     pos: Pos
     scope: Scope
   }> = []
@@ -233,6 +237,7 @@ class Pass {
   private pos: Pos
   /** Runtime address minus where the byte goes (.pseudopc). */
   private shift = 0
+  private inPseudopc = false
   private encoding: Encoding = 'screencode_mixed'
   private cpu: OpcodeTable = CPUS._6502
   private steps = 0
@@ -369,7 +374,8 @@ class Pass {
     for (const out of this.outFiles) {
       attempt(out.pos, () => {
         this.scope = out.scope
-        files.push(...this.outputFile(out.params))
+        if (out.disk) files.push(this.outputDisk(out.params, out.disk))
+        else files.push(...this.outputFile(out.params))
       })
     }
     this.reportEarly()
@@ -520,6 +526,99 @@ class Pass {
       )
     const memory = flatten(pieces, settings, `.file "${name}"`)
     return memory ? [save(name, memory.start, memory.bytes)] : []
+  }
+
+  private outputDisk(
+    params: Array<Param>,
+    files: Array<Array<Param>>,
+  ): OutputFile {
+    const options = { ...DISK_DEFAULTS }
+    let filename: string | undefined
+    let showInfo = false
+    const setting = (p: Param): Value => (p.value ? this.value(p.value) : true)
+    for (const p of params) {
+      this.pos = p.pos
+      switch (p.name) {
+        case 'filename':
+          filename = text(setting(p))
+          break
+        case 'name':
+        case 'id':
+          options[p.name] = text(setting(p))
+          break
+        case 'format':
+          options.format = text(setting(p))
+          formatOf(options.format)
+          break
+        case 'interleave':
+          options.interleave = num(setting(p), this.host)
+          break
+        case 'dontSplitFilesOverDir':
+        case 'storeFilesInDir':
+          options[p.name] = setting(p) === true
+          break
+        case 'showInfo':
+          showInfo = setting(p) === true
+          break
+        default:
+          throw new AsmError(`There is no setting '${p.name}'`, p.pos)
+      }
+    }
+    if (filename === undefined)
+      throw new AsmError('.disk needs a filename, like [filename="game.d64"]')
+    const { disk, info } = makeDisk(
+      files.map((f) => this.diskFile(f)),
+      options,
+    )
+    if (showInfo) this.output.push(`Info for disk '${options.name}'`, ...info)
+    return { name: this.outName(filename), bytes: disk }
+  }
+
+  private diskFile(params: Array<Param>): DiskFile {
+    const file: DiskFile = {
+      name: '',
+      type: 'prg',
+      bytes: new Uint8Array(),
+      hide: false,
+    }
+    const own = { named: false, address: true }
+    if (params.length) this.pos = params[0].pos
+    const settings = this.intermediate(params, (p, value) => {
+      switch (p.name) {
+        case 'name':
+          file.name = text(value())
+          own.named = true
+          return true
+        case 'type':
+          file.type = text(value())
+          this.at(p.pos, () => typeByte(file.type))
+          return true
+        case 'hide':
+          file.hide = value() === true
+          return true
+        case 'interleave':
+          file.interleave = num(value(), this.host)
+          return true
+        case 'noStartAddr':
+          own.address = value() !== true
+          return true
+      }
+      return false
+    })
+    if (!own.named)
+      throw new AsmError('A file on a disk needs a name, like [name="GAME"]')
+    const memory = flatten(
+      this.gather(settings, (seg) => seg),
+      settings,
+      `"${file.name}"`,
+    )
+    if (memory)
+      // Only programs begin with their address, whatever noStartAddr says
+      file.bytes =
+        own.address && /^prg<?$/i.test(file.type)
+          ? withLoadAddress(memory.start, memory.bytes)
+          : memory.bytes
+    return file
   }
 
   /** Everything a segment holds, with what it includes from elsewhere. */
@@ -1261,6 +1360,8 @@ class Pass {
         break
       }
       case 'pseudopc': {
+        if (this.inPseudopc)
+          throw new AsmError('.pseudopc can’t go inside another one', s.pos)
         const { value: to, late } = this.lately(s.value)
         if (late) this.late = true
         const block = this.segment.open()
@@ -1270,11 +1371,13 @@ class Pass {
         if (to !== UNKNOWN)
           this.shift =
             this.at(s.value.pos, () => num(to, this.host)) - block.end
+        this.inPseudopc = true
         try {
           // Only the address changes: names inside are seen outside too.
           if (s.body.k === 'block') this.body(s.body.body)
           else this.run_(s.body)
         } finally {
+          this.inPseudopc = false
           this.shift = outer
           this.shiftLate = outerLate
         }
@@ -1311,6 +1414,14 @@ class Pass {
         break
       case 'outfile':
         this.outFiles.push({ params: s.params, pos: s.pos, scope: this.scope })
+        return undefined
+      case 'disk':
+        this.outFiles.push({
+          params: s.params,
+          disk: s.files,
+          pos: s.pos,
+          scope: this.scope,
+        })
         return undefined
       case 'encoding': {
         const name = this.string(s.name)
@@ -1832,6 +1943,7 @@ class Pass {
           break
         case 'hide':
         case 'dest':
+          other(p, value)
           break
         default:
           if (!other(p, value))

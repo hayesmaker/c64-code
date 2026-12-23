@@ -874,6 +874,25 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
         return make({ k: 'segmentout', params: params() })
       case 'file':
         return make({ k: 'outfile', params: params() })
+      case 'disk': {
+        // A name here is that of a plugin that writes disks
+        if (peek().type === 'id') {
+          next()
+          params()
+          if (is('{')) block()
+          return make({ k: 'unsupported', name: '.disk with a plugin' })
+        }
+        const settings = params()
+        const files = bracketed('{', '}', () => {
+          const out: Array<Array<Param>> = []
+          while (!is('}')) {
+            out.push(params())
+            if (!accept(',')) break
+          }
+          return out
+        })
+        return make({ k: 'disk', params: settings, files })
+      }
       case 'memblock':
         return make({ k: 'memblock', name: expression() })
       case 'encoding':
@@ -899,7 +918,6 @@ export function parse(tokens: Array<Token>, host: ParserHost): Array<Stmt> {
         return make({ k: 'nothing' })
       case 'plugin':
       case 'filemodify':
-      case 'disk':
       case 'modify':
         while (!noArgument() && !is('{') && !is('[')) next()
         while (is('[')) params()

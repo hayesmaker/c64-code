@@ -4,7 +4,9 @@ Not started unless it says so. What is finished is in [PLAN.md](PLAN.md).
 
 ## Running
 
-- [ ] Disks (`.d64`)
+- [ ] Start a disk with a real `LOAD`, to see how long it takes
+- [ ] Run a `.d81` or a `.tap`: the core has no 1581 or tape drive
+- [ ] More targets: C64GS, Ocean in smaller sizes, tapes with a fast loader
 
 ## Debugger
 
@@ -24,7 +26,6 @@ Not started unless it says so. What is finished is in [PLAN.md](PLAN.md).
 - [ ] `createFile`
 - [ ] Refuse lists and hashtables that aren't locked where KickAssembler does,
       along with labels further down
-- [ ] `.disk`
 - [ ] Modifiers and plugins, such as crunchers (KabutoCrunch's `.lz`)
 - [ ] `.modify`, `.filemodify`, `.define`
 - [ ] `.assert` and `.asserterror` with blocks of code

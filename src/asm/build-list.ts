@@ -101,7 +101,7 @@ export function runBuildList(request: Request, cache: BuildListCache): Result {
   }
 }
 
-/** What to run and save of a program's results: a cartridge, if there is one. */
+/** What to save of a program's results: a cartridge or so, if there is one. */
 export function programOf(
   main: string,
   result: Pick<AssembleResult, 'files' | 'prg'>,
@@ -112,6 +112,7 @@ export function programOf(
   }
   return (
     file(/\.crt$/i) ??
+    file(/\.(d64|d81|tap)$/i) ??
     (result.prg
       ? { name: `${stem(main)}.prg`, bytes: result.prg }
       : (file(/\.prg$/i) ?? null))

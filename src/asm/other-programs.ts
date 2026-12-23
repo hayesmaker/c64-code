@@ -28,6 +28,8 @@ const MOST = 10
 /** Something that says where in memory its code goes. */
 const PLACED =
   /^\s*(?:\*\s*=|\.pc\s*=|:?BasicUpstart2?\b|\.segmentdef\b|\.file\b)/m
+/** What puts a program on a disk and so on: only of use in its build list. */
+const TARGET = /^\/\/ C64-Code target: /
 
 /**
  * The programs in a project apart from the main one: source files that nothing
@@ -41,6 +43,7 @@ export function findPrograms(files: Array<ProjectFile>, main: string) {
     .filter(
       (f) =>
         f.path !== main &&
+        !TARGET.test(f.text) &&
         /\.(asm|s|a)$/i.test(f.path) &&
         !imported.has(baseName(f.path)) &&
         PLACED.test(f.text.replace(/\/\*[^]*?\*\//g, '')),

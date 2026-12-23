@@ -21,6 +21,10 @@ npm run dev
 Open <http://localhost:3001>, make a project and press **Run** (Ctrl+Enter).
 **Import** brings in an existing folder of source.
 
+A project can make a program, a cartridge (EasyFlash, Ocean and others), a disk
+(`.d64`, `.d81`) or a tape: choose its **target** when you make it, or later. See
+[docs/targets.md](docs/targets.md).
+
 To use sprites, charsets and maps from C64-Pad, import its `.c64pad` file on My
 Projects or add it to a project: see [docs/c64-pad.md](docs/c64-pad.md).
 

@@ -759,3 +759,106 @@ test('other programs are checked, without stopping the main one', async ({
   await replaceCode(page, '* = $1000\n    lda #0\n')
   await expect(page.getByText('No problems.')).toBeVisible()
 })
+
+test('a new project can be a cartridge, which runs', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'New project' }).first().click()
+  await page.getByLabel('Project name').fill('Cart')
+  await page.getByText('Cartridge', { exact: true }).click()
+  await page.getByLabel('Kind of cartridge').selectOption('Ocean 512K')
+  await page.getByRole('button', { name: 'Create' }).click()
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'main.asm' })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Target: Ocean 512K' }),
+  ).toBeVisible()
+  await replaceCode(page, `${RED}`)
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect
+    .poll(
+      async () => {
+        const [r, g, b] = await middle(page)
+        return r > 80 && r > g * 1.3 && r > b * 1.3
+      },
+      { timeout: 25_000 },
+    )
+    .toBe(true)
+  await page.getByRole('button', { name: 'Export' }).click()
+  await expect(
+    page.getByRole('menuitem', { name: 'Program (Cart.crt)' }),
+  ).toBeVisible()
+})
+
+test('a target can be changed, and a disk is in the drive', async ({
+  page,
+}) => {
+  test.setTimeout(60_000)
+  await createProject(page, 'Loader')
+  // Loads a file from the drive it came from, which makes the screen red
+  await replaceCode(
+    page,
+    `BasicUpstart2(start)
+start: lda #1
+ldx $ba
+ldy #1
+jsr $ffba
+lda #3
+ldx #<name
+ldy #>name
+jsr $ffbd
+lda #0
+jsr $ffd5
+jmp $c000
+name: .text "RED"
+`,
+  )
+  await page.getByRole('button', { name: 'Target: Program' }).click()
+  await page.getByText('Disk', { exact: true }).click()
+  await page.getByRole('button', { name: 'Use this' }).click()
+  await expect(page.getByText('make a disk now')).toBeVisible()
+  await page.getByRole('button', { name: 'd64.asm', exact: true }).click()
+  const source = await page
+    .locator('.cm-content')
+    .evaluate((el) => (el as HTMLElement).innerText)
+  expect(source).toContain('.disk [filename="Loader.d64"')
+  await replaceCode(
+    page,
+    `.disk [filename="Loader.d64"] {
+[name="DISK", type="prg", prgFiles="main.prg"],
+[name="RED", type="prg", segments="Red"],
+}
+.segment Red [start=$c000]
+lda #RED
+sta $d021
+ldx #0
+lda #32
+clear: sta $0400,x
+sta $0500,x
+sta $0600,x
+sta $0700,x
+inx
+bne clear
+jmp *
+`,
+  )
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(page.getByText('The disk is in drive 8')).toBeVisible()
+  await expect
+    .poll(
+      async () => {
+        const [r, g, b] = await middle(page)
+        return r > 80 && r > g * 1.3 && r > b * 1.3
+      },
+      { timeout: 40_000 },
+    )
+    .toBe(true)
+  // Back to a program: the changed file stays, and isn't in the way
+  await page.getByRole('button', { name: 'Target: Disk' }).click()
+  await page.getByRole('dialog').getByText('Program', { exact: true }).click()
+  await page.getByRole('button', { name: 'Use this' }).click()
+  await expect(page.getByText(/changed d64\.asm/)).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'd64.build', exact: true }),
+  ).toBeHidden()
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+})

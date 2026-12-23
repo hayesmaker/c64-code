@@ -32,7 +32,13 @@ interface Emulator extends SoundSource {
   wasm: { exports: Core | null }
   onFrame?: (frame: unknown) => void
   getFrameBuffer: () => unknown
+  loadGame: (game: { type: 'd64'; data: Uint8Array }) => void
+  ramWrite: (address: number, value: number) => void
 }
+/** Where the KERNAL keeps the number of the drive it last used. */
+const LAST_DRIVE = 0xba
+/** Milliseconds that a 1541 takes to start up: 1200, and some to spare. */
+const DRIVE_READY = 1500
 const emulatorOf = (player: C64Player) =>
   (player as unknown as { emulator: Emulator | null }).emulator
 
@@ -54,6 +60,7 @@ let teardown: Promise<void> = Promise.resolve()
  */
 export function EmulatorPanel({
   prg,
+  disk,
   run,
   note,
   breakpoints,
@@ -66,6 +73,8 @@ export function EmulatorPanel({
 }: {
   /** A PRG, or a cartridge (.crt). */
   prg: Uint8Array
+  /** A .d64 for drive 8, that the PRG is from. */
+  disk?: Uint8Array
   /** Goes up by one for each run. */
   run: number
   note?: string
@@ -120,6 +129,9 @@ export function EmulatorPanel({
     const watch = () => {
       frame = requestAnimationFrame(watch)
       if (attached) {
+        // As if it had been loaded from the disk: programs look here for more
+        if (disk && !playerRef.current && player)
+          emulatorOf(player)?.ramWrite(LAST_DRIVE, 8)
         attached.poll()
         // The player has no pictures when it isn't the one running it.
         const running = player && attached.crawling && emulatorOf(player)
@@ -129,6 +141,13 @@ export function EmulatorPanel({
       const emulator = player && emulatorOf(player)
       const core = emulator?.wasm.exports
       if (!core) return
+      if (disk) {
+        emulator.loadGame({ type: 'd64', data: disk })
+        // A program that loads something before the drive is ready waits for
+        // ever: so get this part over with, before RUN
+        core.debugger_play()
+        for (let ms = 0; ms < DRIVE_READY; ms += 20) core.debugger_update(20)
+      }
       const m = new Machine(core, (status) => {
         setDebug((d) => ({ status, version: d.version + 1 }))
         if (status === 'paused') {
@@ -206,7 +225,7 @@ export function EmulatorPanel({
       const p = player
       if (p) teardown = teardown.then(() => p.destroy()).catch(() => undefined)
     }
-  }, [prg, run])
+  }, [prg, disk, run])
 
   useEffect(() => machine?.setBreakpoints(breakpoints), [machine, breakpoints])
   useEffect(() => machine?.setWatches(watches), [machine, watches])

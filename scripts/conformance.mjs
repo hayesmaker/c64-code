@@ -59,6 +59,7 @@ if (existsSync(examples))
   for (const dir of readdirSync(examples))
     for (const f of readdirSync(join(examples, dir)))
       if (f.endsWith('.asm')) add(`example/${f}`, join(examples, dir), f)
+add('fixture/disk', join(fixtures, 'disk'), 'disk.asm')
 add('thrust', join(siblings, 'thrust-c64/src'), 'thrust.asm')
 add('tilt', join(siblings, 'tilt-c64/src'), 'tilt.asm')
 add('c64-gta', join(siblings, 'c64-gta/src'), 'main.asm')
@@ -121,9 +122,14 @@ await build({
     minify: false,
   },
 })
-const { assemble, buildProject, buildScript } = await import(
-  pathToFileURL(join(cache, 'bundle/asm.js')).href
-)
+const {
+  TARGETS,
+  assemble,
+  buildProject,
+  buildScript,
+  createProject,
+  setTarget,
+} = await import(pathToFileURL(join(cache, 'bundle/asm.js')).href)
 
 /**
  * Build lists: done by KickAssembler with the build.sh that Export writes.
@@ -137,15 +143,24 @@ const lists = [
     main: 'game.build',
     needs: '.',
   },
-  ...['original', 'mod'].map((name) => ({
+  ...[
+    ['original', 'original'],
+    ['mod', 'mod'],
+    ['ocean', 'mod'],
+  ].map(([name, from]) => ({
     name: `list/rainbow-${name}`,
     root: rainbow,
-    folders: [`packages/${name}`, 'orig/files', 'tools/kabutocrunch/src'],
+    folders: [`packages/${from}`, 'orig/files', 'tools/kabutocrunch/src'],
     extra: join(repo, 'local/rainbow-islands'),
     main: `${name}.build`,
     // Made by build.sh
-    needs: `packages/${name}/build`,
+    needs: `packages/${from}/build`,
   })),
+  // A new project, made into everything there is
+  ...TARGETS.filter((t) => t.id !== 'prg').map((t) => {
+    const { project } = setTarget(createProject({ name: 'Game' }), t.id)
+    return { name: `target/${t.id}`, project }
+  }),
 ]
 
 /** Files the fixtures share: anything that isn't a test or its result. */
@@ -295,24 +310,33 @@ const asSource = ({ path, bytes }) =>
     ? { path, text: new TextDecoder().decode(bytes) }
     : { path, bytes }
 
-async function checkList({ root, folders, extra, main }) {
+function listFiles({ root, folders, extra }) {
   const paths = folders
     .flatMap((f) => walk(join(root, f)).map((p) => relative(root, p)))
     .filter((p) => !p.endsWith('.crt'))
-  const files = [
+  return [
     ...paths.map((path) => ({ path, bytes: readFileSync(join(root, path)) })),
     ...(extra ? walk(extra) : []).map((p) => ({
       path: relative(extra, p),
       bytes: readFileSync(p),
     })),
   ]
+}
+
+async function checkList({ project, ...list }) {
+  const main = project?.main ?? list.main
+  const files = project
+    ? project.files.map(({ path, text }) => ({
+        path,
+        bytes: Buffer.from(text),
+      }))
+    : listFiles(list)
   const got = buildProject({ main, files })
   if (!got.program) {
     const d = got.diagnostics.at(0)
     return { got, problem: `ours fails: ${d?.file}:${d?.line} ${d?.message}` }
   }
-  const project = { main, files: files.map(asSource) }
-  const script = buildScript(project)
+  const script = buildScript({ main, files: files.map(asSource) })
   const hash = createHash('sha256').update(readFileSync(jar))
   for (const f of [...files, { path: '', bytes: script.text }])
     hash.update(f.path).update(f.bytes)
@@ -349,7 +373,7 @@ const chosenLists = lists.filter(
   (l) =>
     (!filter || l.name.includes(filter)) &&
     (!l.extra || existsSync(l.extra)) &&
-    existsSync(join(l.root, l.needs)),
+    (l.project || existsSync(join(l.root, l.needs))),
 )
 const checked = await Promise.all(
   chosenLists.map((l) =>

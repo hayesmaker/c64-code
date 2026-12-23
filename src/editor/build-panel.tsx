@@ -1,5 +1,6 @@
 import { CircleX, TriangleAlert } from 'lucide-react'
 import { isCartridge } from '@/asm/build'
+import { imageKind } from '@/targets/images'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { BuildResult } from '@/asm/build'
@@ -219,7 +220,7 @@ function summary(result: BuildResult | null, error: string | null): string {
   const also = count
     ? `, and checked ${count} other program${count === 1 ? '' : 's'}`
     : ''
-  if (program && isCartridge(program.bytes))
+  if (program && (isCartridge(program.bytes) || imageKind(program.bytes)))
     return `Assembled ${program.name}, ${Math.round(program.bytes.length / 1024)}K, in ${Math.max(1, Math.round(result.ms))} ms${also}`
   const size = program ? program.bytes.length - 2 : 0
   return `Assembled ${size.toLocaleString()} bytes in ${Math.max(1, Math.round(result.ms))} ms${also}`

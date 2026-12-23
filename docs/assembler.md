@@ -67,7 +67,7 @@ When something assembles differently, add a snippet that shows it.
 ## Not supported yet
 
 - `LoadPicture`, `createFile`
-- `.disk`
+- `.disk` with a plugin's disk writer
 - Plugins and modifiers, apart from `BasicUpstart` (so no crunchers: `.lz`,
   `.dali`…)
 - `.modify`, `.filemodify`, `.define`

@@ -12,6 +12,7 @@ import {
   FilePlus2,
   FileUp,
   Play,
+  Package,
   SlidersHorizontal,
   X,
 } from 'lucide-react'
@@ -31,6 +32,14 @@ import {
   setOptions,
   setText,
 } from '@/project/project'
+import { firstProgram, imageKind } from '@/targets/images'
+import { TargetDialog } from '@/targets/target-dialog'
+import {
+  currentTarget,
+  followRename,
+  setTarget,
+  targetOf,
+} from '@/targets/targets'
 import { PadDialog } from '@/c64pad/pad-dialog'
 import { isPadFile, readPadFile } from '@/c64pad/pad-file'
 import { assetPaths, readAssets } from '@/c64pad/project-assets'
@@ -74,6 +83,8 @@ import type { Renaming } from './rename'
 import type { BuildResult } from '@/asm/build'
 import type { AsmSymbol } from '@/asm/types'
 import type { PadProject } from '@/c64pad/pad-file'
+import type { ImageKind } from '@/targets/images'
+import type { TargetId } from '@/targets/sources'
 import type { Machine } from '@/debug/machine'
 import type { Project } from '@/project/project'
 import type { Incoming } from '@/project/archive'
@@ -101,11 +112,19 @@ function sameFiles(a: Project['files'], b: Project['files']): boolean {
   )
 }
 
+/** How a disk or a tape is run. */
+const NOTES: Record<ImageKind, string> = {
+  d64: 'The disk is in drive 8. Its first program starts straight away, without the wait to load it.',
+  d81: 'This C64 has no 1581 drive, so it starts the first program by itself. It can’t load the others.',
+  tap: 'This C64 has no tape drive, so it starts the program by itself.',
+}
+
 const NOTHING = { symbols: [], definitions: [], references: [], lines: [] }
 
 type DialogState =
   | { kind: 'new' }
   | { kind: 'options' }
+  | { kind: 'target' }
   | { kind: 'rename'; path: string }
   | { kind: 'delete'; path: string }
   /** Replace what's in the main file with a program that shows an asset. */
@@ -116,12 +135,18 @@ type DialogState =
 export function Workbench() {
   const { session, project, status, error: saveError } = useCurrentProject()
   const { result, error, build } = useBuild(project)
-  const [tabs, setTabs] = useState([project.main])
-  const [chosen, setChosen] = useState(project.main)
+  /** The program's source, rather than the list that puts it on a disk. */
+  const [opening] = useState(
+    () => currentTarget(project).program ?? project.main,
+  )
+  const [tabs, setTabs] = useState([opening])
+  const [chosen, setChosen] = useState(opening)
   const [jump, setJump] = useState<Jump | null>(null)
   const [dialog, setDialog] = useState<DialogState>(null)
   const [c64, setC64] = useState<{
     prg: Uint8Array
+    /** A .d64, for the drive. */
+    disk: Uint8Array | undefined
     run: number
     note?: string
     /** It shows an asset, rather than being the project's program. */
@@ -216,7 +241,13 @@ export function Workbench() {
       showToast('There is no code to run yet')
       return
     }
-    const cartridge = isCartridge(r.program.bytes)
+    const image = imageKind(r.program.bytes)
+    const first = image ? firstProgram(r.program.bytes) : r.program.bytes
+    if (!first) {
+      showToast(`There’s no program on ${r.program.name} to start`, 4000)
+      return
+    }
+    const cartridge = isCartridge(first)
     if (!cartridge && /\.crt$/i.test(r.program.name)) {
       showToast(
         `${r.program.name} isn’t a cartridge: it has to begin with C64 CARTRIDGE, in ASCII`,
@@ -224,16 +255,14 @@ export function Workbench() {
       )
       return
     }
-    if (!cartridge && !canStart(r.program.bytes)) {
+    if (!cartridge && !canStart(first)) {
       showToast(
         `${r.program.name} can’t be started by itself: it has no BASIC start line, and sits where one would go. Another program has to load it, such as a cartridge: a build list can make one.`,
         8000,
       )
       return
     }
-    const { prg, sys } = cartridge
-      ? { prg: r.program.bytes }
-      : runnable(r.program.bytes)
+    const { prg, sys } = cartridge ? { prg: first } : runnable(first)
     setStoppedAt(null)
     setC64((c) => ({
       files: project.files,
@@ -243,11 +272,12 @@ export function Workbench() {
       breaks: r.breakpoints,
       viewing: showing !== undefined,
       prg,
+      disk: image === 'd64' ? r.program?.bytes : undefined,
       run: (c?.run ?? 0) + 1,
       note: showing
         ? `This is ${showing}. Run goes back to your program.`
         : sys === undefined
-          ? undefined
+          ? image && NOTES[image]
           : `There is no BASIC start line, so this runs SYS ${sys} (the first byte). Use BasicUpstart2 to choose where it starts.`,
     }))
   }
@@ -315,6 +345,27 @@ export function Workbench() {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
+
+  const target = useMemo(() => currentTarget(project), [project])
+  const changeTarget = (id: TargetId, program: string) => {
+    // Its file may be called something else than its source, with .file
+    const made = result?.ok ? result.program?.name : undefined
+    const prg =
+      program === project.main && made && /\.prg$/i.test(made)
+        ? made
+        : undefined
+    let kept: Array<string> = []
+    const done = change((p) => {
+      const next = setTarget(p, id, { program, prg })
+      kept = next.kept
+      return next.project
+    })
+    if (!done) return
+    showToast(
+      `Run and Export make ${targetOf(id).what} now${kept.length ? `. You’ve changed ${kept.join(' and ')}, so ${kept.length > 1 ? 'they’re' : 'it’s'} still in the project` : ''}`,
+      kept.length ? 7000 : 4000,
+    )
+  }
 
   const assets = useMemo(
     () => assetPaths({ files: project.files }),
@@ -541,6 +592,15 @@ export function Workbench() {
           <Button
             variant="outline"
             size="sm"
+            title="What this project makes: a program, cartridge, disk or tape"
+            onClick={() => setDialog({ kind: 'target' })}
+          >
+            <Package aria-hidden="true" /> Target:{' '}
+            {target.id ? targetOf(target.id).name : 'own build list'}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             title={project.options || 'Options for the assembler'}
             onClick={() => setDialog({ kind: 'options' })}
           >
@@ -760,6 +820,7 @@ export function Workbench() {
                 <Suspense fallback={null}>
                   <EmulatorPanel
                     prg={c64.prg}
+                    disk={c64.disk}
                     run={c64.run}
                     note={
                       stale && !c64.viewing
@@ -788,6 +849,13 @@ export function Workbench() {
           renaming={renaming.plan}
           onRename={rename}
           onClose={() => setRenaming(null)}
+        />
+      )}
+      {dialog?.kind === 'target' && (
+        <TargetDialog
+          project={project}
+          onApply={changeTarget}
+          onClose={() => setDialog(null)}
         />
       )}
       {pads.length > 0 && (
@@ -835,7 +903,9 @@ export function Workbench() {
         onSubmit={(name) => {
           if (dialog?.kind !== 'rename') return
           const from = dialog.path
-          if (!change((p) => renameFile(p, from, name))) return
+          const renamedTo = (p: Project) =>
+            followRename(renameFile(p, from, name), from, cleanPath(name))
+          if (!change(renamedTo)) return
           const to = cleanPath(name)
           setTabs((t) => t.map((x) => (x === from ? to : x)))
           const { [from]: moved = [], ...others } = breakpoints
