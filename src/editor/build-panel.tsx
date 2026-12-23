@@ -90,6 +90,12 @@ export function BuildPanel({
               const Icon = d.severity === 'error' ? CircleX : TriangleAlert
               return (
                 <li key={i}>
+                  {d.program && !problems[i - 1]?.program && (
+                    <h3 className="px-3 pt-2 pb-1 text-xs text-muted-foreground">
+                      In other programs of this project (the main one runs
+                      without them)
+                    </h3>
+                  )}
                   <button
                     type="button"
                     className="flex w-full gap-2 px-3 py-1 text-left hover:bg-muted"
@@ -106,6 +112,7 @@ export function BuildPanel({
                     />
                     <span className="flex-1">{d.message}</span>
                     <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                      {d.program && d.program !== d.file && `${d.program}, in `}
                       {d.file}:{d.line}
                     </span>
                   </button>
@@ -207,9 +214,13 @@ function summary(result: BuildResult | null, error: string | null): string {
   if (error) return 'Not assembled'
   if (!result) return 'Assembling…'
   if (!result.ok) return 'Not assembled'
-  const { program } = result
+  const { program, others } = result
+  const count = others?.programs.length ?? 0
+  const also = count
+    ? `, and checked ${count} other program${count === 1 ? '' : 's'}`
+    : ''
   if (program && isCartridge(program.bytes))
-    return `Assembled ${program.name}, ${Math.round(program.bytes.length / 1024)}K, in ${Math.max(1, Math.round(result.ms))} ms`
+    return `Assembled ${program.name}, ${Math.round(program.bytes.length / 1024)}K, in ${Math.max(1, Math.round(result.ms))} ms${also}`
   const size = program ? program.bytes.length - 2 : 0
-  return `Assembled ${size.toLocaleString()} bytes in ${Math.max(1, Math.round(result.ms))} ms`
+  return `Assembled ${size.toLocaleString()} bytes in ${Math.max(1, Math.round(result.ms))} ms${also}`
 }

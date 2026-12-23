@@ -88,7 +88,30 @@ describe('mistakes', () => {
 
   it('says how far a branch is over', () => {
     expect(messages(' bne far\n .fill 130, 0\nfar: rts\n')).toEqual([
-      '1:6 This branch is 3 bytes too far (it reaches -128 to 127, this is 130)',
+      '1:6 This branch is 3 bytes too far (it reaches -128 to 127, this is 130): jmp has no limit',
+    ])
+  })
+
+  it('says when a condition needs a label from further down', () => {
+    expect(
+      messages(
+        '.if (b > 5) nop\na: nop\n.if (a > 5) nop\n.var c = b\n.for (;c<0;) nop\nb: rts\n',
+      ),
+    ).toEqual([
+      "1:6 This depends on 'b', which is further down, but has to be known here: move it below that",
+      '5:8 This depends on something further down, but has to be known here: move it below that',
+    ])
+    // One that isn't anywhere is just that.
+    expect(messages('.if (b > 5) nop\n')).toEqual(["1:6 Can't find 'b'"])
+  })
+
+  it('says how to jump to the label before or after', () => {
+    expect(messages('a: nop\n jmp a-\n jmp a+\n nop\n')).toEqual([
+      "2:6 'a-' needs a ! in front: use !a- here, and !a: where the label is",
+      "3:6 'a+' needs a ! in front: use !a+ here, and !a: where the label is",
+    ])
+    expect(messages('a: nop\n jmp !a-\n')).toEqual([
+      "2:6 Can't find '!a-': for that, the label has to be written !a:",
     ])
   })
 

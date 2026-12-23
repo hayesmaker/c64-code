@@ -5,9 +5,11 @@ import {
   programOf,
   runBuildList,
 } from './build-list'
+import { OtherPrograms } from './other-programs'
 import { basicUpstart, withLoadAddress } from './segments'
 import { parseBuildOptions } from '@/project/build-options'
 import { isText } from '@/project/project'
+import type { Others } from './other-programs'
 import type { AssembleResult, OutputFile } from './types'
 import type { ProjectFile } from '@/project/project'
 
@@ -16,6 +18,11 @@ export interface BuildRequest {
   files: Array<ProjectFile>
   /** As on KickAssembler's command line. */
   options?: string
+  /**
+   * Also check the project's other programs, for this many milliseconds: a
+   * build list says itself which ones there are.
+   */
+  others?: number
 }
 
 export interface BuildResult extends AssembleResult {
@@ -24,16 +31,20 @@ export interface BuildResult extends AssembleResult {
   ms: number
   /** Files a build list made on the way; they go before the project's own. */
   made?: Array<string>
+  /** The project's other programs, when asked for. */
+  others?: Others
 }
 
 /** Lists assemble again only what a change affects. */
 const cache = new BuildListCache()
+const otherPrograms = new OtherPrograms()
 
 /** Assemble a project's files, or do what its build list says. */
 export function buildProject({
   main,
   files,
   options = '',
+  others,
 }: BuildRequest): BuildResult {
   const started = performance.now()
   const encoder = new TextEncoder()
@@ -58,11 +69,20 @@ export function buildProject({
     return { ...list, ms: performance.now() - started }
   }
   const result = assemble({ ...settings, main, readFile })
-  return {
+  const built: BuildResult = {
     ...result,
     program: programOf(main, result),
     ms: performance.now() - started,
   }
+  return others === undefined
+    ? built
+    : {
+        ...built,
+        ...otherPrograms.check(
+          { main, files, readFile, options: settings, time: others },
+          result,
+        ),
+      }
 }
 
 /** Whether this is a cartridge (.crt), rather than a PRG. */

@@ -73,7 +73,7 @@ const language = StreamLanguage.define<State>({
   },
 })
 
-const colours = HighlightStyle.define([
+export const colours = HighlightStyle.define([
   { tag: tags.comment, color: 'var(--code-comment)' },
   { tag: tags.keyword, color: 'var(--code-directive)' },
   { tag: tags.operatorKeyword, color: 'var(--code-mnemonic)' },

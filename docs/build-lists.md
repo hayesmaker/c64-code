@@ -26,6 +26,30 @@ What the lines make isn't added to the project. Every program is checked as you
 type, and only the ones affected by a change are assembled again. The list
 stops at the first program with a mistake.
 
+## Outside the editor
+
+Exporting the project adds a `build.sh` that does what the list says with the
+real KickAssembler, on Linux and macOS (on Windows, in Git Bash or WSL):
+
+```
+KICKASS=/path/to/KickAss.jar ./build.sh
+```
+
+Every export writes it again from the list, and importing leaves it out. If the
+project has a `build.sh` of its own that stays, and ours is named after the
+list, such as `build-game.sh`. There's none if the list has a mistake in it.
+
+## Projects without one
+
+Only the main file is run and saved, but the project's other programs are
+checked as well, and their problems listed after its own. A program here is a
+source file that no other file imports and that says where its code goes, with
+`*=`, `BasicUpstart2` or segments. Mistakes in those don't stop the main one
+from running. Renaming changes a name in all of them.
+
+They're assembled with the project's build options. A program that needs a file
+made by another one can't be checked this way, and is what a build list is for.
+
 ## Cartridges
 
 KickAssembler has no special support for `.crt` files, but its scripts can

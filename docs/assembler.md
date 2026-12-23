@@ -12,6 +12,7 @@ so it runs in a worker, in tests, and later in the ports.
 | `segments.ts`                        | Memory blocks, segments, PRG output                    |
 | `assembler.ts`                       | Runs the program, pass after pass, until labels settle |
 | `build-list.ts`                      | Several programs in turn, for cartridges               |
+| `other-programs.ts`                  | Checks a project's programs besides the main one       |
 | `build.ts`, `worker.ts`, `client.ts` | Assembling a project in the background                 |
 
 ## Passes
@@ -20,6 +21,13 @@ Every pass runs the whole program again, reading labels further down from the
 pass before, until nothing moves. A value that rests on a label further down is
 marked `late`; instructions using one take the absolute form even if it turns
 out to be in the zero page, as in KickAssembler. `.zp { }` lifts that.
+
+What decides how much is assembled has to be known in the first pass, as in
+KickAssembler: the conditions of `.if`, `.for`, `.while` and `? :`, how many
+bytes `.fill` and `.align` make, the text of `.text`, how much of a file is
+imported, and a segment's settings. One that rests on a label further down is
+an error. `Early` in `assembler.ts` collects those in the first pass and they
+are reported with the last, when it's clear whether the label exists at all.
 
 ## Options
 
@@ -66,4 +74,5 @@ When something assembles differently, add a snippet that shows it.
 - `.assert` and `.asserterror` with blocks of code
 
 All of these say so in the problems list. More forgiving than KickAssembler:
-several statements on a line without `;`, and `++x`.
+several statements on a line without `;`, `++x`, and lists and hashtables that
+aren't locked used along with labels further down.

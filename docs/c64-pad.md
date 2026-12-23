@@ -39,6 +39,17 @@ use it:
 #import "my-game/ships.asm"
 ```
 
+## Looking at them
+
+Open an asset's `.asm` and press **Show on the C64**, or choose that from its
+menu in the file list. That runs a program made for the purpose and changes
+nothing in the project; Run goes back to yours. The list above the code goes to
+another asset, and shows that one at once if you were looking at one. Sets show their first 8
+sprites, and the tiles of a bitmap show in the first map that uses them.
+
+**Use in main.asm** makes the main file a program that shows the asset, as when
+starting a new project. It asks first if there's code in there other than that.
+
 ## Updating
 
 Change something in C64-Pad, export the project, and add the file again. What

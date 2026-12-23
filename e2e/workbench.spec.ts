@@ -373,29 +373,35 @@ test('build options reach the assembler, and mistakes in them are explained', as
   ).toBeVisible()
 })
 
-test('a big project starts with only the folder in use open', async ({
+test('folders start closed, and show what is in them when opened', async ({
   page,
 }) => {
-  await page.goto('/')
-  await page.getByLabel('Import files').setInputFiles(
-    ['main.asm', ...Array.from({ length: 70 }, (_, i) => `other${i}.asm`)].map(
-      (name) => ({
-        name,
-        mimeType: '',
-        buffer: Buffer.from('* = $1000\n rts\n'),
-      }),
-    ),
-  )
-  await page.getByRole('button', { name: 'New file' }).click()
-  await page.getByLabel('File name').fill('lib/a.asm')
-  await page.getByRole('button', { name: 'Create' }).click()
+  await createProject(page, 'Folders')
+  for (const path of ['src/lib/a.asm', 'src/b.asm']) {
+    await page.getByRole('button', { name: 'New file' }).click()
+    await page.getByLabel('File name').fill(path)
+    await page.getByRole('button', { name: 'Create' }).click()
+    await expect(editor(page)).toHaveAccessibleName(`Code: ${path}`)
+  }
+  await page.waitForTimeout(800) // the autosave
+  await page.reload()
   const files = page.getByRole('navigation', { name: 'Files' })
-  const folder = files.getByRole('button', { name: 'lib/', exact: true })
-  await expect(folder).toHaveAttribute('aria-expanded', 'true')
-  await page.getByRole('tab', { name: 'main.asm' }).click()
-  await expect(folder).toHaveAttribute('aria-expanded', 'false')
-  await folder.click()
-  await expect(files.getByTitle('lib/a.asm')).toBeVisible()
+  const folder = (name: string) =>
+    files.getByRole('button', { name, exact: true })
+  const file = (path: string) => files.getByTitle(path, { exact: true })
+  await expect(file('main.asm')).toBeVisible()
+  await expect(folder('src/')).toHaveAttribute('aria-expanded', 'false')
+  await expect(folder('lib/')).toBeHidden()
+
+  await folder('src/').click()
+  await expect(file('src/b.asm')).toBeVisible()
+  await expect(folder('lib/')).toHaveAttribute('aria-expanded', 'false')
+  await expect(file('src/lib/a.asm')).toBeHidden()
+  await folder('lib/').click()
+  await file('src/lib/a.asm').click()
+  await expect(editor(page)).toHaveAccessibleName('Code: src/lib/a.asm')
+  await folder('src/').click()
+  await expect(file('src/lib/a.asm')).toBeHidden()
 })
 
 test('a build list makes a cartridge and runs it', async ({ page }) => {
@@ -685,4 +691,71 @@ test('a project can be started from a C64-Pad one', async ({ page }) => {
     })
   // The map, rather than BASIC's two blues
   await expect.poll(colours, { timeout: 25_000 }).toBeGreaterThan(6)
+})
+
+test('assets can be shown one by one, or put in main.asm', async ({ page }) => {
+  await page.goto('/')
+  await page
+    .getByLabel('Import a C64-Pad project')
+    .setInputFiles('src/c64pad/__fixtures__/every-kind.c64pad')
+  await page.getByRole('button', { name: 'Create project' }).click()
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+  const files = page.getByRole('navigation', { name: 'Files' })
+  await files.getByRole('button', { name: 'every-kind/', exact: true }).click()
+  const lines = files.getByRole('button', { name: 'lines.asm', exact: true })
+  const showing = (what: string) =>
+    page.getByText(`This is the ${what}. Run goes back to your program.`)
+
+  await lines.click()
+  await page.getByRole('button', { name: 'Show on the C64' }).click()
+  await expect(showing('map “Lines”')).toBeVisible()
+  await expect(page.getByLabel('C64 screen')).toBeVisible()
+  await files
+    .getByRole('button', { name: 'Actions for every-kind/ships.asm' })
+    .click()
+  await page.getByRole('menuitem', { name: 'Show on the C64' }).click()
+  await expect(showing('sprites “Ships”')).toBeVisible()
+  const picker = page.getByLabel('C64-Pad asset')
+  await picker.selectOption({ label: 'Big picture' })
+  await expect(showing('map “Big picture”')).toBeVisible()
+  await picker.selectOption({ label: 'Lines' })
+  await expect(showing('map “Lines”')).toBeVisible()
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(showing('map “Lines”')).toBeHidden()
+
+  // Nobody has changed main.asm, so it doesn't ask.
+  await page.getByRole('button', { name: 'Use in main.asm' }).click()
+  await expect(editor(page)).toContainText('It shows the map "Lines"')
+  await editor(page).click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type('// mine')
+  await files.getByRole('button', { name: 'level.asm', exact: true }).click()
+  await page.getByRole('button', { name: 'Use in main.asm' }).click()
+  await page.getByRole('button', { name: 'Replace' }).click()
+  await expect(editor(page)).toContainText('It shows the map "Level"')
+  await editor(page).click()
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(editor(page)).toContainText('It shows the map "Lines"')
+})
+
+test('other programs are checked, without stopping the main one', async ({
+  page,
+}) => {
+  await createProject(page, 'Two')
+  await page.getByRole('button', { name: 'New file' }).click()
+  await page.getByLabel('File name').fill('intro.asm')
+  await page.getByRole('button', { name: 'Create' }).click()
+  await expect(editor(page)).toHaveAccessibleName('Code: intro.asm')
+  await replaceCode(page, '* = $1000\n    lda oops\n')
+  const problem = page.getByRole('button', { name: /Can't find 'oops'/ })
+  await expect(problem).toContainText('intro.asm:2')
+  await expect(page.getByText(/^In other programs/)).toBeVisible()
+  await expect(
+    page.getByRole('status').getByText(/checked 1 other program$/),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(page.getByLabel('C64 screen')).toBeVisible()
+
+  await replaceCode(page, '* = $1000\n    lda #0\n')
+  await expect(page.getByText('No problems.')).toBeVisible()
 })

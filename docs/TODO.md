@@ -2,10 +2,6 @@
 
 Not started unless it says so. What is finished is in [PLAN.md](PLAN.md).
 
-## Editor
-
-- [ ] Check every program of a project without a [build list](build-lists.md)
-
 ## Running
 
 - [ ] Disks (`.d64`)
@@ -26,6 +22,8 @@ Not started unless it says so. What is finished is in [PLAN.md](PLAN.md).
 
 - [ ] `LoadPicture` (needed by two of KickAssembler's own examples)
 - [ ] `createFile`
+- [ ] Refuse lists and hashtables that aren't locked where KickAssembler does,
+      along with labels further down
 - [ ] `.disk`
 - [ ] Modifiers and plugins, such as crunchers (KabutoCrunch's `.lz`)
 - [ ] `.modify`, `.filemodify`, `.define`

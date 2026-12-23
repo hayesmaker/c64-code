@@ -130,18 +130,22 @@ export function guessMain(files: Array<ProjectFile>): string {
     .filter((f) => /\.(asm|s|a)$/i.test(f.path))
   const named = sources.find((f) => /(^|\/)main\.asm$/i.test(f.path))
   if (named) return named.path
-  const imported = new Set(
+  const imported = importedNames(sources)
+  const tops = sources.filter((f) => !imported.has(baseName(f.path)))
+  const largest = (list: Array<TextFile>) =>
+    [...list].sort((a, b) => b.text.length - a.text.length).at(0)
+  return (largest(tops) ?? largest(sources) ?? files.at(0))?.path ?? 'main.asm'
+}
+
+/** Names, without folders, of all files that these mention importing. */
+export const importedNames = (sources: Array<TextFile>): Set<string> =>
+  new Set(
     sources.flatMap((f) =>
       [...f.text.matchAll(/[#.]import(?:if)?[^"\n]*"([^"]+)"/g)].map((m) =>
         baseName(m[1]),
       ),
     ),
   )
-  const tops = sources.filter((f) => !imported.has(baseName(f.path)))
-  const largest = (list: Array<TextFile>) =>
-    [...list].sort((a, b) => b.text.length - a.text.length).at(0)
-  return (largest(tops) ?? largest(sources) ?? files.at(0))?.path ?? 'main.asm'
-}
 
 export const baseName = (path: string) => path.replace(/^.*\//, '')
 

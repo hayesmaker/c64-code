@@ -270,6 +270,10 @@ function output(r: BuildResult): string {
     ...(r.program ? [r.program] : []),
     // These are lists of names.
     ...r.files.filter((f) => !/\.sym$/i.test(f.name)),
+    ...(r.others?.programs.map((p) => ({
+      name: `${p.path} ${p.ok}`,
+      bytes: [p.crc],
+    })) ?? []),
     ...r.blocks.map((b) => ({ name: `${b.start}`, bytes: b.bytes })),
   ]
     .map((f) => `${f.name} ${f.bytes.join()}`)

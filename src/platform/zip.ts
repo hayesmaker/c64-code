@@ -6,6 +6,8 @@
 export interface ZipEntry {
   name: string
   data: string | Uint8Array
+  /** A script, that can be run as it is on Linux and macOS. */
+  executable?: boolean
 }
 
 const CRC_TABLE = (() => {
@@ -44,7 +46,12 @@ export function zipFiles(
   const { time, date } = dosTime(when)
   const files = entries.map((e) => {
     const data = typeof e.data === 'string' ? encoder.encode(e.data) : e.data
-    return { name: encoder.encode(e.name), data, crc: crc32(data) }
+    return {
+      name: encoder.encode(e.name),
+      data,
+      crc: crc32(data),
+      executable: e.executable,
+    }
   })
   const local = files.reduce(
     (n, f) => n + 30 + f.name.length + f.data.length,
@@ -84,7 +91,8 @@ export function zipFiles(
   const centralAt = at
   files.forEach((f, i) => {
     u32(0x02014b50) // central directory header
-    u16(20) // made by: 2.0
+    // Made by: 2.0, on Unix (3) for those with its permissions
+    u16(f.executable ? 0x0314 : 20)
     u16(20)
     u16(0x0800)
     u16(0)
@@ -98,7 +106,7 @@ export function zipFiles(
     u16(0) // comment
     u16(0) // disk
     u16(0) // internal attributes
-    u32(0) // external attributes
+    u32(f.executable ? (0o100755 << 16) >>> 0 : 0) // external attributes
     u32(offsets[i])
     out.set(f.name, at)
     at += f.name.length

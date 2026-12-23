@@ -23,7 +23,9 @@ import {
 } from '@codemirror/autocomplete'
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
 import { lintGutter, setDiagnostics } from '@codemirror/lint'
+import { isBuildList } from '@/asm/build-list'
 import { completions, kickAssembler } from './asm-language'
+import { buildList, buildListCompletions } from './build-list-language'
 import { breakpointGutter, showBreakpoints, showStopped } from './breakpoints'
 import { helpTooltips } from './help-tooltip'
 import { switchNumber } from './numbers'
@@ -168,7 +170,11 @@ export function CodeEditor({
         closeBrackets(),
         highlightSelectionMatches(),
         autocompletion({
-          override: [completions(() => latest.current.names.known)],
+          override: [
+            isBuildList(file)
+              ? buildListCompletions
+              : completions(() => latest.current.names.known),
+          ],
         }),
         indentUnit.of('    '),
         new Compartment().of(EditorState.tabSize.of(4)),
@@ -206,7 +212,7 @@ export function CodeEditor({
           ...defaultKeymap.filter((k) => k.key !== 'Mod-Enter'),
           indentWithTab,
         ]),
-        kickAssembler(),
+        isBuildList(file) ? buildList() : kickAssembler(),
         theme,
         EditorView.contentAttributes.of({ 'aria-label': `Code: ${file}` }),
         EditorView.updateListener.of((u) => {

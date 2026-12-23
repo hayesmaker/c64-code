@@ -127,9 +127,10 @@ export function assemble(options: AssembleOptions): AssembleResult {
   const program = load(options.main)
   if (parseErrors.length) return empty
 
+  const early = new Early()
   let last: Pass | undefined
   for (let n = 1; n <= MAX_PASSES; n++) {
-    const pass: Pass = new Pass(n, options, files, load, last)
+    const pass: Pass = new Pass(n, options, files, load, last, early)
     pass.run(program)
     const settled = last !== undefined && last.signature === pass.signature
     // The pass before last isn't needed again: let it go.
@@ -139,6 +140,8 @@ export function assemble(options: AssembleOptions): AssembleResult {
   }
   const result = (last as Pass).result(empty)
   result.ok = false
+  // Those say why, and where.
+  if (early.found.length) return result
   result.diagnostics.unshift({
     severity: 'error',
     message:
@@ -184,6 +187,16 @@ export function joinPath(base: string, name: string): string | undefined {
     } else out.push(part)
   }
   return out.join('/')
+}
+
+/** Methods that put values away, known or not. */
+const KEEPS = new Set(['add', 'addAll', 'put', 'set'])
+
+/** What had to be known the first time through, but rests on something below. */
+class Early {
+  readonly found: Array<{ pos: Pos; name?: string }> = []
+  /** Each .asserterror that was right because of one. */
+  readonly asserted = new Set<Pos>()
 }
 
 class Pass {
@@ -233,6 +246,11 @@ class Pass {
   private seed = 0x2f6e2b1
   /** Set while evaluating, when something further down was looked up. */
   private late = false
+  /** The last name that couldn't be found, and all of them. */
+  private lost: string | undefined
+  private readonly allLost = new Set<string>()
+  /** The address given to .pseudopc rests on something further down. */
+  private shiftLate = false
 
   constructor(
     private readonly number: number,
@@ -240,6 +258,7 @@ class Pass {
     private readonly files: Files,
     private readonly loadSource: (path: string) => Array<Stmt>,
     private last: Pass | undefined,
+    private readonly early: Early,
   ) {
     this.main = main
     for (const [key, value] of Object.entries(vars))
@@ -353,6 +372,7 @@ class Pass {
         files.push(...this.outputFile(out.params))
       })
     }
+    this.reportEarly()
     const ok = !this.diagnostics.some((d) => d.severity === 'error')
     return {
       ...empty,
@@ -378,6 +398,33 @@ class Pass {
       output: this.output,
       passes: this.number,
     }
+  }
+
+  /**
+   * KickAssembler decides what to assemble the first time through, when labels
+   * further down aren't known, so it can't take these.
+   */
+  private reportEarly() {
+    for (const { pos, name } of this.early.found) {
+      // A name that isn't anywhere has been reported as that.
+      if (name === undefined ? this.allLost.size : this.allLost.has(name))
+        continue
+      this.report(
+        new AsmError(
+          `${name === undefined ? 'This depends on something' : `This depends on '${name}', which is`} further down, but has to be known here: move it below that`,
+          pos,
+        ),
+      )
+    }
+  }
+
+  /** Evaluate what decides how much is assembled: see reportEarly. */
+  private now(e: Expr): Value {
+    this.lost = undefined
+    const v = this.value(e)
+    if (v === UNKNOWN && this.number === 1)
+      this.early.found.push({ pos: e.pos, name: this.lost })
+    return v
   }
 
   private symbolList(): Array<AsmSymbol> {
@@ -564,6 +611,16 @@ class Pass {
     throw new RangeStop('This runs for too long: is there an endless loop?')
   }
 
+  /** Addresses here rest on something further down. */
+  private get lateHere(): boolean {
+    return this.segment.open().late || this.shiftLate
+  }
+
+  /** The first time through, such addresses aren't known at all. */
+  private get guessing(): boolean {
+    return this.number === 1 && this.lateHere
+  }
+
   private get pc(): number {
     return this.segment.open().end + this.shift
   }
@@ -616,8 +673,8 @@ class Pass {
     return { value, late }
   }
 
-  private number_(e: Expr): number | typeof UNKNOWN {
-    const v = this.value(e)
+  private number_(e: Expr, now = false): number | typeof UNKNOWN {
+    const v = now ? this.now(e) : this.value(e)
     if (v === UNKNOWN) return v
     return this.at(e.pos, () => num(v, this.host))
   }
@@ -652,8 +709,8 @@ class Pass {
       case 'char':
         return new CharValue(e.value)
       case 'pc': {
-        if (this.segment.open().late) this.late = true
-        return this.star ?? this.pc
+        if (this.lateHere) this.late = true
+        return this.guessing ? UNKNOWN : (this.star ?? this.pc)
       }
       case 'id': {
         const sym = this.symbol(e)
@@ -668,7 +725,13 @@ class Pass {
         this.used(e.pos, sym?.site)
         if (sym) return this.use(sym)
         const sign = (e.steps > 0 ? '+' : '-').repeat(Math.abs(e.steps))
-        return this.missing(`!${e.name}${sign}`, e.pos)
+        const name = `!${e.name}${sign}`
+        if (this.number > 1 && e.name && this.scope.find(e.name))
+          throw new AsmError(
+            `Can't find '${name}': for that, the label has to be written !${e.name}:`,
+            e.pos,
+          )
+        return this.missing(name, e.pos)
       }
       case 'field':
         return this.field(e)
@@ -686,7 +749,7 @@ class Pass {
       case 'binary':
         return this.binary(e)
       case 'ternary': {
-        const test = this.value(e.test)
+        const test = this.now(e.test)
         if (test === UNKNOWN) return this.unknown()
         return this.value(this.truth(test, e.test.pos) ? e.yes : e.no)
       }
@@ -727,6 +790,8 @@ class Pass {
   }
 
   private missing(name: string, pos: Pos): typeof UNKNOWN {
+    this.lost = name
+    this.allLost.add(name)
     // On the first pass it may simply be further down.
     if (this.number > 1)
       this.report(
@@ -868,6 +933,7 @@ class Pass {
     if (e.object) {
       const self = this.value(e.object)
       if (self === UNKNOWN) return UNKNOWN
+      if (args.includes(UNKNOWN) && !KEEPS.has(e.name)) return UNKNOWN
       return callMethod(self, e.name, args, this.host)
     }
     const from = e.root ? this.scope.root : this.scope
@@ -1077,7 +1143,7 @@ class Pass {
           value === UNKNOWN
             ? 0
             : this.at(s.start.pos, () => Math.trunc(num(value, this.host)))
-        const name = s.name ? text(this.value(s.name)) : 'Unnamed'
+        const name = s.name ? text(this.now(s.name)) : 'Unnamed'
         // `*=` inside .pseudopc would need both addresses: KickAssembler
         // sets the real one.
         this.segment.begin(start, name, s.virtual, late)
@@ -1086,7 +1152,7 @@ class Pass {
       case 'memblock':
         this.segment.begin(
           this.segment.open().end,
-          text(this.value(s.name)),
+          text(this.now(s.name)),
           false,
           this.segment.open().late,
         )
@@ -1100,7 +1166,7 @@ class Pass {
         }
         break
       case 'text': {
-        const v = this.value(s.value)
+        const v = this.now(s.value)
         if (v !== UNKNOWN)
           this.emit(...[...text(v)].map((ch) => this.host.char(ch)))
         break
@@ -1132,7 +1198,7 @@ class Pass {
         this.value(s.value)
         return undefined
       case 'if': {
-        const test = this.value(s.test)
+        const test = this.now(s.test)
         if (test === UNKNOWN) return undefined
         const taken = this.truth(test, s.test.pos) ? s.yes : s.no
         return taken && this.branch(taken, s.id)
@@ -1165,6 +1231,8 @@ class Pass {
       }
       case 'asserterror': {
         const reported = this.diagnostics.length
+        const { found, asserted } = this.early
+        const known = found.length
         try {
           this.value(s.value)
         } catch (e) {
@@ -1175,14 +1243,18 @@ class Pass {
           this.diagnostics.length = reported
           return undefined
         }
-        if (this.number > 1)
+        if (found.length > known) {
+          found.length = known
+          asserted.add(s.pos)
+        }
+        if (this.number > 1 && !asserted.has(s.pos))
           throw new AsmError(
             `${text(this.value(s.name))}: this should be an error, but isn't`,
           )
         return undefined
       }
       case 'align': {
-        const n = this.number_(s.value)
+        const n = this.number_(s.value, true)
         if (n === UNKNOWN) return undefined
         if (n < 1) throw new AsmError('.align needs a number above 0')
         while (this.pc % n !== 0) this.emit(0)
@@ -1193,6 +1265,8 @@ class Pass {
         if (late) this.late = true
         const block = this.segment.open()
         const outer = this.shift
+        const outerLate = this.shiftLate
+        this.shiftLate = late
         if (to !== UNKNOWN)
           this.shift =
             this.at(s.value.pos, () => num(to, this.host)) - block.end
@@ -1202,6 +1276,7 @@ class Pass {
           else this.run_(s.body)
         } finally {
           this.shift = outer
+          this.shiftLate = outerLate
         }
         return undefined
       }
@@ -1309,7 +1384,7 @@ class Pass {
     return this.within(outer, () => {
       if (s.k === 'for') for (const init of s.init) this.run_(init)
       for (;;) {
-        const test = s.test ? this.value(s.test) : true
+        const test = s.test ? this.now(s.test) : true
         if (test === UNKNOWN) return undefined
         if (!this.truth(test, s.test?.pos ?? s.pos)) return undefined
         // A function has no labels, so nothing needs its scopes afterwards.
@@ -1327,24 +1402,17 @@ class Pass {
 
   private label(s: Extract<Stmt, { k: 'label' }>) {
     const { label, body } = s
-    const block = this.segment.open()
-    const value = this.pc
+    const value = this.guessing ? UNKNOWN : this.pc
+    const late = this.lateHere
     if (label.multi) {
       const list = this.scope.multi.get(label.name) ?? []
       const site = this.site(label.at, label.name, 'label', { value })
-      list.push({ kind: 'label', value, late: block.late, site })
+      list.push({ kind: 'label', value, late, site })
       this.scope.multi.set(label.name, list)
       return
     }
     const home = label.root ? this.scope.root : this.scope
-    const sym = this.define(
-      home,
-      label.name,
-      'label',
-      value,
-      block.late,
-      label.at,
-    )
+    const sym = this.define(home, label.name, 'label', value, late, label.at)
     if (!body) return
     this.pos = body.pos
     this.labelled(sym, body, label.name)
@@ -1362,7 +1430,7 @@ class Pass {
         this.inner(body, attach(this.scope.child(body.id)))
         return
       case 'if': {
-        const test = this.value(body.test)
+        const test = this.now(body.test)
         if (test === UNKNOWN) return
         const taken = this.truth(test, body.test.pos) ? body.yes : body.no
         if (taken) this.inner(taken, attach(this.scope.child(body.id)))
@@ -1505,7 +1573,7 @@ class Pass {
   }
 
   private fill(s: Extract<Stmt, { k: 'fill' }>) {
-    const count = this.number_(s.count)
+    const count = this.number_(s.count, true)
     if (count === UNKNOWN) return
     const items = s.value.k === 'pattern' ? s.value.items : [s.value]
     const scope = new Scope(this.scope, undefined)
@@ -1533,8 +1601,8 @@ class Pass {
   private importData(s: Extract<Stmt, { k: 'importdata' }>) {
     const whole = this.file(this.string(s.name))
     const skip = s.what === 'c64' ? 2 : 0
-    const offset = s.offset ? this.number_(s.offset) : 0
-    const length = s.length ? this.number_(s.length) : undefined
+    const offset = s.offset ? this.number_(s.offset, true) : 0
+    const length = s.length ? this.number_(s.length, true) : undefined
     if (offset === UNKNOWN || length === UNKNOWN) return
     const from = skip + offset
     const to = length === undefined ? whole.length : from + length
@@ -1651,7 +1719,7 @@ class Pass {
       const over = by < 0 ? -128 - by : by - 127
       this.report(
         new AsmError(
-          `This branch is ${over} byte${over === 1 ? '' : 's'} too far (it reaches -128 to 127, this is ${by})`,
+          `This branch is ${over} byte${over === 1 ? '' : 's'} too far (it reaches -128 to 127, this is ${by}): jmp has no limit`,
           pos,
         ),
       )
@@ -1787,6 +1855,8 @@ class Pass {
     let virtual = false
     const out: { outPrg?: string; outBin?: string } = {}
     let after: string | undefined
+    if (this.number === 1)
+      for (const p of params) if (p.value) this.now(p.value)
     const settings = this.intermediate(params, (p, value) => {
       switch (p.name) {
         case 'start': {
