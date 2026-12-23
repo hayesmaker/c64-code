@@ -6,8 +6,6 @@ Not started unless it says so. What is finished is in [PLAN.md](PLAN.md).
 
 - [ ] Rename a label, constant or macro everywhere it's used
 - [ ] Check every program of a project without a [build list](build-lists.md)
-- [ ] When an import isn't found but the file is elsewhere in the project,
-      offer to add its folder to the build options
 - [ ] Start a project from a `.c64pad` file on My Projects
 
 ## Running

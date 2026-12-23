@@ -454,3 +454,20 @@ part: .import c64 "red.prg"
     )
     .toBe(true)
 })
+
+test('a missing file’s folder can be added from the problems list', async ({
+  page,
+}) => {
+  await createProject(page, 'Missing')
+  await page.getByRole('button', { name: 'New file' }).click()
+  await page.getByLabel('File name').fill('lib/colours.asm')
+  await page.getByRole('button', { name: 'Create' }).click()
+  await page.getByRole('tab', { name: 'main.asm' }).click()
+  await replaceCode(page, '#import "colours.asm"\n* = $1000\n    rts\n')
+  await page.getByRole('button', { name: 'Look in lib' }).click()
+  await expect(page.getByText('No problems.')).toBeVisible()
+  await page.getByRole('button', { name: 'Build options' }).click()
+  await expect(page.getByRole('dialog').getByRole('textbox')).toHaveValue(
+    '-libdir lib',
+  )
+})

@@ -1,7 +1,9 @@
 import { CircleX, TriangleAlert } from 'lucide-react'
 import { isCartridge } from '@/asm/build'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { BuildResult } from '@/asm/build'
+import type { Diagnostic } from '@/asm/types'
 import type { Place } from './code-index'
 
 export type BuildTab = 'problems' | 'output' | 'memory' | 'uses'
@@ -22,6 +24,8 @@ export function BuildPanel({
   tab,
   onTab,
   onJump,
+  foldersFor,
+  onAddFolder,
 }: {
   result: BuildResult | null
   error: string | null
@@ -29,6 +33,10 @@ export function BuildPanel({
   tab: BuildTab
   onTab: (tab: BuildTab) => void
   onJump: (to: Place) => void
+  /** Where in the project a file that can't be found is. */
+  foldersFor: (problem: Diagnostic) => Array<string>
+  /** Look in this folder too. */
+  onAddFolder: (folder: string) => void
 }) {
   const problems = result?.diagnostics ?? []
   const count = problems.length + (error ? 1 : 0)
@@ -101,6 +109,9 @@ export function BuildPanel({
                       {d.file}:{d.line}
                     </span>
                   </button>
+                  {d.missing && (
+                    <FoundIn folders={foldersFor(d)} onAdd={onAddFolder} />
+                  )}
                 </li>
               )
             })}
@@ -162,6 +173,33 @@ export function BuildPanel({
         )}
       </div>
     </section>
+  )
+}
+
+/** Offers the folders that have a missing file. */
+function FoundIn({
+  folders,
+  onAdd,
+}: {
+  folders: Array<string>
+  onAdd: (folder: string) => void
+}) {
+  if (!folders.length) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2 pr-3 pb-1.5 pl-9 text-xs text-muted-foreground">
+      It’s elsewhere in the project:
+      {folders.slice(0, 3).map((folder) => (
+        <Button
+          key={folder}
+          variant="outline"
+          size="xs"
+          title={`Add -libdir ${folder} to the build options`}
+          onClick={() => onAdd(folder)}
+        >
+          Look in {folder}
+        </Button>
+      ))}
+    </div>
   )
 }
 

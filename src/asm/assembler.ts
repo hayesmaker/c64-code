@@ -1,4 +1,4 @@
-import { AsmError } from './types'
+import { AsmError, cantFind } from './types'
 import { tokenize } from './lexer'
 import { parse } from './parser'
 import { CPUS } from './opcodes'
@@ -84,7 +84,7 @@ export function assemble(options: AssembleOptions): AssembleResult {
       report,
       resolve: (name, from, pos) => {
         const found = files.path(name, from)
-        if (!found) throw new AsmError(`Can't find the file "${name}"`, pos)
+        if (!found) throw cantFind(name, pos)
         if (open.includes(found))
           throw new AsmError(`"${name}" imports itself`, pos)
         if (once.has(found)) return undefined
@@ -537,6 +537,7 @@ class Pass {
       line,
       col,
       endCol,
+      ...(e.missing && { missing: e.missing }),
     })
   }
 
@@ -550,7 +551,7 @@ class Pass {
 
   private file(name: string): Uint8Array {
     const bytes = this.files.read(name, this.pos.file)
-    if (!bytes) throw new AsmError(`Can't find the file "${name}"`)
+    if (!bytes) throw cantFind(name)
     return bytes
   }
 
@@ -633,7 +634,9 @@ class Pass {
       return run()
     } catch (e) {
       if (e instanceof AsmError && !e.pos)
-        throw e instanceof RangeStop ? e : new AsmError(e.message, pos)
+        throw e instanceof RangeStop
+          ? e
+          : new AsmError(e.message, pos, e.missing)
       throw e
     }
   }
@@ -1257,7 +1260,7 @@ class Pass {
       case 'importsource': {
         const name = this.string(s.name)
         const found = this.files.path(name, s.pos.file)
-        if (!found) throw new AsmError(`Can't find the file "${name}"`)
+        if (!found) throw cantFind(name)
         const body = this.loadSource(found)
         this.hoist(body, this.scope)
         return this.deeper(() => this.body(body))

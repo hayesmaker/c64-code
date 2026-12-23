@@ -35,6 +35,7 @@ import { isPadFile, readPadFile } from '@/c64pad/pad-file'
 import { SourceMap, toggle } from '@/debug/source-map'
 import { useStoredBreakpoints } from '@/debug/use-breakpoints'
 import { parseBuildOptions } from '@/project/build-options'
+import { foldersWith, withLibDir } from '@/project/find-missing'
 import { exportZip } from '@/project/archive'
 import { useCurrentProject } from '@/storage/use-current-project'
 import { readFiles } from '@/platform/read-files'
@@ -592,6 +593,17 @@ export function Workbench() {
                 tab={buildTab}
                 onTab={setBuildTab}
                 onJump={(to) => jumpTo(to)}
+                foldersFor={(d) =>
+                  d.missing ? foldersWith(project, d.missing, d.file) : []
+                }
+                onAddFolder={(folder) => {
+                  if (
+                    change((p) =>
+                      setOptions(p, withLibDir(p.options ?? '', folder)),
+                    )
+                  )
+                    showToast(`Added -libdir ${folder} to Build options`, 4000)
+                }}
               />
             </div>
           </main>

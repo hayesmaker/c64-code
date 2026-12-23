@@ -88,7 +88,12 @@ export function tokenize(
           directive(m[1], stripComment(m[2]).trim(), pos)
         } catch (e) {
           if (!(e instanceof AsmError)) throw e
-          host.report({ severity: 'error', message: e.message, ...pos })
+          host.report({
+            severity: 'error',
+            message: e.message,
+            ...pos,
+            ...(e.missing && { missing: e.missing }),
+          })
         }
         return
       }

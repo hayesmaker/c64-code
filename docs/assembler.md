@@ -31,6 +31,9 @@ the project.
 - `-libdir FOLDER`: another place to look for imported files
 - `:NAME=value`: read with `cmdLineVars.get("NAME")`
 
+When a file isn't found but is somewhere else in the project, the problems list
+offers to add its folder with `-libdir`.
+
 `-odir` and `-symbolfile` are for [build lists](build-lists.md). Other options
 about the files KickAssembler writes are accepted and do nothing.
 

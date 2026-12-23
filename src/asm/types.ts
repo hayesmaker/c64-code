@@ -14,6 +14,8 @@ export interface Pos {
 export interface Diagnostic extends Pos {
   severity: Severity
   message: string
+  /** The file that can't be found, when that's the problem. */
+  missing?: string
 }
 
 export interface MemoryBlock {
@@ -106,8 +108,13 @@ export class AsmError extends Error {
   constructor(
     message: string,
     readonly pos?: Pos,
+    /** The file that can't be found. */
+    readonly missing?: string,
   ) {
     super(message)
     this.name = 'AsmError'
   }
 }
+
+export const cantFind = (name: string, pos?: Pos) =>
+  new AsmError(`Can't find the file "${name}"`, pos, name)
