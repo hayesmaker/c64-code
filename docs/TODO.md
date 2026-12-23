@@ -10,9 +10,6 @@ Not started unless it says so. What is finished is in [PLAN.md](PLAN.md).
 
 ## Running
 
-- [ ] Rainbow Islands: split the rounds (`mkrounds.py`) in the build list too,
-      so changes to them show without `build.sh`; and the level select
-      cartridge
 - [ ] Disks (`.d64`)
 
 ## Debugger
