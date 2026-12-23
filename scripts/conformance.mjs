@@ -125,12 +125,15 @@ const { assemble, buildProject, parseBuildList } = await import(
   pathToFileURL(join(cache, 'bundle/asm.js')).href
 )
 
-/** Build lists: every line assembled by KickAssembler, in turn, in one folder. */
+/**
+ * Build lists: every line assembled by KickAssembler, in turn, in one folder.
+ * Skipped where the lists aren't there: they're not in the repo.
+ */
 const lists = ['original', 'mod'].map((name) => ({
   name: `list/rainbow-${name}`,
   root: rainbow,
   folders: [`packages/${name}`, 'orig/files', 'tools/kabutocrunch/src'],
-  extra: join(repo, 'docs/examples/rainbow-islands'),
+  extra: join(repo, 'local/rainbow-islands'),
   main: `${name}.build`,
   // Made by build.sh
   needs: `packages/${name}/build`,
@@ -338,7 +341,9 @@ async function checkList({ root, folders, extra, main }) {
 
 const chosenLists = lists.filter(
   (l) =>
-    (!filter || l.name.includes(filter)) && existsSync(join(l.root, l.needs)),
+    (!filter || l.name.includes(filter)) &&
+    existsSync(l.extra) &&
+    existsSync(join(l.root, l.needs)),
 )
 const checked = await Promise.all(
   chosenLists.map((l) =>

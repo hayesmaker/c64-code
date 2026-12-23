@@ -30,30 +30,10 @@ stops at the first program with a mistake.
 
 KickAssembler has no special support for `.crt` files, but its scripts can
 write one: a segment with `outBin="game.crt"` holding the header and the chips.
-`src/asm/build-list.test.ts` has a small 8K one, and
-[rainbow-crt.asm](examples/rainbow-islands/rainbow-crt.asm) an EasyFlash one.
-A file like that works as the main file by itself too.
+`src/asm/build-list.test.ts` has a small 8K one. A file like that works as the
+main file by itself too.
 
 Segments can go past the C64's 64K, unless they're saved as a PRG.
-
-## Rainbow Islands
-
-[examples/rainbow-islands](examples/rainbow-islands) builds both cartridges of
-rainbow-islands-c64:
-
-1. Run the repo's `build.sh` once and import the whole folder.
-2. Use "Add files" for the five files of the example, so they're at the top.
-3. Make `mod.build` or `original.build` the main file, and clear the build
-   options.
-
-`rainbow-flash.asm` does the work of `mkcart.py`, `mkroom.py`'s door and
-`k_append.py`. The rounds and their charsets (`mkrounds.py`), the island map's
-picture and music, and the secret room's map still come from the last
-`build.sh`: after changing those, run it again and import again.
-The level select cartridge isn't covered.
-
-`npm run conformance` runs both lists with KickAssembler as well and compares
-the cartridges.
 
 ## Debugging
 

@@ -16,3 +16,6 @@ public/c64/
 # Playwright
 test-results/
 playwright-report/
+
+# Examples and notes that stay on this computer
+/local/
