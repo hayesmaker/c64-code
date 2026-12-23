@@ -16,8 +16,8 @@ export interface BuildOptions {
 }
 
 /** About the files KickAssembler writes: fine to leave in, no use here. */
-const IGNORED = ['-vicesymbols', '-showmem', '-debugdump']
-const IGNORED_WITH_VALUE = ['-o', '-log', '-symbolfiledir']
+export const IGNORED = ['-vicesymbols', '-showmem', '-debugdump']
+export const IGNORED_WITH_VALUE = ['-o', '-log', '-symbolfiledir']
 
 export function parseBuildOptions(text: string): {
   options: BuildOptions
