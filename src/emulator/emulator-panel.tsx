@@ -36,6 +36,14 @@ interface Emulator extends SoundSource {
 const emulatorOf = (player: C64Player) =>
   (player as unknown as { emulator: Emulator | null }).emulator
 
+/**
+ * c64-ready puts its progress bar after the canvas, as wide as the window.
+ * This lays it over the screen instead. Its styles aren't in a layer, so these
+ * have to be important.
+ */
+const LOADER =
+  '[&_.c64-loader]:absolute! [&_.c64-loader]:inset-x-6 [&_.c64-loader]:top-6 [&_.c64-loader]:m-0! [&_.c64-loader]:w-auto! [&_.c64-loader]:break-words'
+
 /** Resolves when the last player has been destroyed. */
 let teardown: Promise<void> = Promise.resolve()
 
@@ -186,6 +194,10 @@ export function EmulatorPanel({
       playerRef.current = null
       clearTimeout(timer)
       cancelAnimationFrame(frame)
+      // One that failed would stay, under the next one
+      canvas.parentElement
+        ?.querySelectorAll('.c64-loader')
+        .forEach((el) => el.remove())
       setMachine(undefined)
       setDebug((d) => ({ status: 'running', version: d.version + 1 }))
       latest.current.onDebug(undefined)
@@ -284,7 +296,8 @@ export function EmulatorPanel({
       </div>
       <div
         className={cn(
-          'flex min-h-0 flex-col items-center bg-black/90 p-2',
+          'relative flex min-h-0 flex-col items-center overflow-hidden bg-black/90 p-2',
+          LOADER,
           debugging ? 'max-h-[45%] shrink-0' : 'flex-1',
         )}
       >
