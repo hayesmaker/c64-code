@@ -1,0 +1,12 @@
+// Rainbow Islands, the original: every program, then the cartridge.
+// Each line is one run of the assembler, with KickAssembler's own options.
+// Folders start from the top of the project, the rainbow-islands-c64 folder.
+
+// ending.asm is only checked: the cartridge has it packed.
+packages/original/src/islands/*.asm -odir packages/original/build
+packages/original/src/crack/*.asm -odir packages/original/build
+packages/original/src/ending.asm -odir packages/original/build
+packages/original/src/game.asm -odir packages/original/build
+
+rainbow-flash.asm -libdir packages/original/build -libdir packages/original/src/cart -libdir orig/files -odir packages/original/build/cart
+rainbow-crt.asm -libdir packages/original/build/cart -libdir packages/original/src/cart -odir packages/original/build

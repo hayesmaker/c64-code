@@ -1,0 +1,525 @@
+import { readFileSync } from 'node:fs'
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+
+async function createProject(page: Page, name: string) {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'New project' }).first().click()
+  await page.getByLabel('Project name').fill(name)
+  await page.getByRole('button', { name: 'Create' }).click()
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+}
+
+const editor = (page: Page) => page.getByRole('textbox', { name: /^Code:/ })
+
+async function replaceCode(page: Page, code: string) {
+  await editor(page).click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText(code)
+}
+
+/** Colour in the middle of the C64's screen. */
+const middle = (page: Page) =>
+  page.getByLabel('C64 screen').evaluate((el) => {
+    const canvas = el as HTMLCanvasElement
+    const copy = document.createElement('canvas')
+    copy.width = canvas.width
+    copy.height = canvas.height
+    const g = copy.getContext('2d')
+    g?.drawImage(canvas, 0, 0)
+    return [
+      ...(g?.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data ??
+        []),
+    ].slice(0, 3)
+  })
+
+const RED = 'BasicUpstart2(start)\nstart: lda #RED\n sta $d021\n jmp *\n'
+
+test('a new project assembles and runs on the C64', async ({ page }) => {
+  await createProject(page, 'Colours')
+  await replaceCode(
+    page,
+    `${RED.replace('jmp *', 'ldx #0\n lda #32\nclear: sta $0400,x\n sta $0500,x\n sta $0600,x\n sta $0700,x\n inx\n bne clear\n jmp *')}`,
+  )
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect
+    .poll(
+      async () => {
+        const [r, g, b] = await middle(page)
+        return r > 80 && r > g * 1.3 && r > b * 1.3
+      },
+      { timeout: 25_000 },
+    )
+    .toBe(true)
+})
+
+test('mistakes are marked, listed and lead to their line', async ({ page }) => {
+  await createProject(page, 'Mistakes')
+  await replaceCode(page, '* = $1000\n    lda missing\n    rts\n')
+  const problem = page.getByRole('button', { name: /Can't find 'missing'/ })
+  await expect(problem).toContainText('main.asm:2')
+  await expect(page.locator('.cm-lintRange-error')).toHaveText('missing')
+  await problem.click()
+  await page.keyboard.insertText('here')
+  await expect(
+    page.getByRole('button', { name: /'heremissing'/ }),
+  ).toBeVisible()
+})
+
+test('typing in the editor stays out of the C64', async ({ page }) => {
+  await createProject(page, 'Keys')
+  await page.getByRole('button', { name: 'Run' }).click()
+  await expect(page.getByLabel('C64 screen')).toBeFocused()
+  await replaceCode(page, '// a b c')
+  await editor(page).press('ArrowLeft')
+  await page.keyboard.type('x')
+  await expect(editor(page)).toHaveText('// a b xc')
+})
+
+test('files can be added and imported, and work survives a reload', async ({
+  page,
+}) => {
+  await createProject(page, 'Files')
+  await page.getByRole('button', { name: 'New file' }).click()
+  await page.getByLabel('File name').fill('lib/colours.asm')
+  await page.getByRole('button', { name: 'Create' }).click()
+  await replaceCode(page, '.const MINE = 7\n')
+  await page.getByRole('tab', { name: 'main.asm' }).click()
+  await replaceCode(
+    page,
+    '#import "lib/colours.asm"\n* = $1000\n    lda #MINE\n',
+  )
+  await expect(
+    page.getByRole('status').getByText(/^Assembled 2 bytes/),
+  ).toBeVisible()
+  await page.waitForTimeout(800) // the autosave
+  await page.reload()
+  await expect(
+    page.getByRole('status').getByText(/^Assembled 2 bytes/),
+  ).toBeVisible()
+  await expect(editor(page)).toContainText('lda #MINE')
+})
+
+test('each file keeps its own undo history', async ({ page }) => {
+  await createProject(page, 'Undo')
+  await replaceCode(page, '// one')
+  await page.getByRole('button', { name: 'New file' }).click()
+  await page.getByLabel('File name').fill('two.asm')
+  await page.getByRole('button', { name: 'Create' }).click()
+  await replaceCode(page, '// two')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(editor(page)).toHaveText('')
+  await page.getByRole('tab', { name: 'main.asm' }).click()
+  await expect(editor(page)).toHaveText('// one')
+  await editor(page).click()
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(editor(page)).toContainText('BasicUpstart2')
+})
+
+test('a project exports as a zip and comes back', async ({ page }) => {
+  await createProject(page, 'Round trip')
+  await replaceCode(page, RED)
+  await page.getByRole('button', { name: 'Export' }).click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: /Whole project/ }).click()
+  const zip = readFileSync(await (await download).path())
+  await page.goto('/')
+  await page
+    .getByLabel('Import files')
+    .setInputFiles({ name: 'x.zip', mimeType: 'application/zip', buffer: zip })
+  await expect(page.getByRole('heading', { name: 'Round trip' })).toBeAttached()
+  await expect(editor(page)).toContainText('lda #RED')
+})
+
+const NAMES = `* = $1000
+    jmp finish
+    lda table,x
+// Where it all ends
+finish:
+    rts
+table: .byte 1
+`
+
+test('go to a label, find its uses, and go back', async ({ page }) => {
+  await createProject(page, 'Names')
+  await replaceCode(page, NAMES)
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('End')
+  await page.keyboard.press('F12')
+  const line = page.locator('.cm-activeLine')
+  await expect(line).toHaveText('finish:')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await expect(line).toHaveText('    jmp finish')
+
+  await page.keyboard.press('Shift+F12')
+  const uses = page.getByRole('tabpanel').getByRole('listitem')
+  await expect(uses).toHaveCount(2)
+  await uses.first().click()
+  await expect(line).toHaveText('finish:')
+
+  await page
+    .locator('.cm-line', { hasText: 'lda table' })
+    .getByText('table')
+    .click({ modifiers: ['ControlOrMeta'], position: { x: 90, y: 8 } })
+  await expect(line).toHaveText('table: .byte 1')
+})
+
+test('help shows cycle counts, and what a label is', async ({ page }) => {
+  await createProject(page, 'Help')
+  await replaceCode(page, NAMES)
+  const help = page.getByLabel('Help')
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('End')
+  await expect(
+    page.getByRole('status').getByText(/^Assembled 8 bytes/),
+  ).toBeVisible()
+  await page.keyboard.press('F1')
+  await expect(help).toContainText('label finish = $1006 (4102)')
+  await expect(help).toContainText('Where it all ends')
+  await page.keyboard.press('Escape')
+  await expect(help).toBeHidden()
+
+  await page.getByText('lda', { exact: true }).hover()
+  await expect(help).toContainText('Load A')
+  await expect(help.locator('[aria-current]')).toHaveText('lda $1234,x34+$bd')
+})
+
+test('Enter after a finished word starts a new line', async ({ page }) => {
+  await createProject(page, 'Enter')
+  await replaceCode(page, '')
+  await page.keyboard.type('    ld', { delay: 60 })
+  await expect(page.getByRole('option', { name: /^lda/ })).toBeVisible()
+  await page.keyboard.type('x #1', { delay: 60 })
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('rts', { delay: 60 })
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('nop')
+  await expect(page.locator('.cm-line')).toHaveText([
+    '    ldx #1',
+    '    rts',
+    '    nop',
+  ])
+})
+
+const COUNTER = `BasicUpstart2(start)
+* = $1000
+start:
+    sei
+loop:
+    ldx #5
+    jsr count
+    stx $0400
+    jmp loop
+count:
+    inc total
+    inx
+    rts
+total: .byte 0
+`
+
+test('breakpoints stop the program, and it can be stepped', async ({
+  page,
+}) => {
+  await createProject(page, 'Debug')
+  await replaceCode(page, COUNTER)
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+  // On a label: it goes to the instruction below.
+  await page.waitForTimeout(500)
+  await page.locator('.cm-breakpoints .cm-gutterElement:visible').nth(5).click()
+  await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Run' }).click()
+
+  const line = page.locator('.cm-stopped')
+  await expect(line).toHaveText('    ldx #5', { timeout: 20_000 })
+  await page.keyboard.press('F10')
+  await expect(line).toHaveText('    jsr count')
+  const registers = page.getByLabel('Registers', { exact: true })
+  await expect(registers).toContainText('X05')
+
+  await page.keyboard.press('F10')
+  await expect(line).toHaveText('    stx $0400')
+  await expect(registers).toContainText('X06')
+
+  await page.getByLabel('Address or name').fill('total')
+  await page.keyboard.press('Enter')
+  const first = page.getByLabel('Memory contents').getByRole('cell').first()
+  await expect(first).toHaveText('01')
+
+  // Round again, and this time into the subroutine and out
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(line).toHaveText('    ldx #5')
+  await page.keyboard.press('F10')
+  await expect(line).toHaveText('    jsr count')
+  await page.keyboard.press('F11')
+  await expect(line).toHaveText('    inc total')
+  await page.keyboard.press('F11')
+  await expect(line).toHaveText('    inx')
+  await expect(first).toHaveText('02')
+  await page.keyboard.press('Shift+F11')
+  await expect(line).toHaveText('    stx $0400')
+
+  // Without the breakpoint it runs on, until paused.
+  await page.locator('.cm-breakpoint:visible').click()
+  await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(0)
+  await page.keyboard.press('F5')
+  await expect(line).toHaveCount(0)
+  await expect(page.getByRole('toolbar').getByRole('status')).toHaveText(
+    'Running',
+  )
+  await page.getByRole('button', { name: 'Pause' }).click()
+  await expect(line).toHaveCount(1)
+})
+
+test('breakpoints move with their line and survive a reload', async ({
+  page,
+}) => {
+  await createProject(page, 'Moves')
+  await replaceCode(page, COUNTER)
+  await page.waitForTimeout(500)
+  await page.keyboard.press('ControlOrMeta+Home')
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('F9')
+  await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(1)
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('Enter')
+  const saved = () =>
+    page.evaluate(() =>
+      Object.entries(localStorage)
+        .filter(([k]) => k.startsWith('c64-code:breakpoints:'))
+        .map(([, v]) => JSON.parse(v) as unknown),
+    )
+  await expect.poll(saved).toEqual([{ 'main.asm': [8] }])
+  await page.waitForTimeout(800) // the autosave
+  await page.reload()
+  await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(1)
+})
+
+test('a C64-Pad project becomes files, and adding it again updates them', async ({
+  page,
+}) => {
+  await createProject(page, 'Assets')
+  const path = 'src/c64pad/__fixtures__/every-kind.c64pad'
+  const add = page.getByLabel('Add files', { exact: true })
+  await add.setInputFiles(path)
+  const dialog = page.getByRole('dialog', { name: 'Add from “Every Kind”' })
+  await expect(dialog.getByRole('button', { name: 'Add 10' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Clear: Charsets' }).click()
+  await dialog.getByRole('button', { name: 'Clear: Maps' }).click()
+  // A map brings its charset
+  await dialog.getByRole('checkbox', { name: /^Lines/ }).check()
+  await expect(
+    dialog.getByRole('checkbox', { name: /^10-1 256/ }),
+  ).toBeChecked()
+  await dialog.getByRole('button', { name: 'Add 3' }).click()
+  await expect(page.getByRole('tab', { name: 'ships.asm' })).toBeVisible()
+
+  await page.getByRole('tab', { name: 'main.asm' }).click()
+  await replaceCode(
+    page,
+    '* = $2000\n#import "every-kind/ships.asm"\nstart: lda #ships_mc1\n    rts\n',
+  )
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+  await editor(page).getByText('ships_mc1').click()
+  await page.keyboard.press('F12')
+  await expect(page.getByRole('tab', { name: 'ships.asm' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  await expect(editor(page)).toContainText('ships_mc1 = 2')
+
+  // Changed in C64-Pad since
+  const later = readFileSync(path, 'utf8').replace(
+    '"multicolor1": 2,',
+    '"multicolor1": 5,',
+  )
+  await add.setInputFiles({
+    name: 'every-kind.c64pad',
+    mimeType: '',
+    buffer: Buffer.from(later),
+  })
+  const update = page.getByRole('dialog', { name: 'Update from “Every Kind”' })
+  await expect(update.getByRole('checkbox', { name: /^Ships/ })).toBeChecked()
+  // What is here already comes before what could be added
+  await expect(
+    update
+      .getByRole('group', { name: 'Charsets' })
+      .getByRole('checkbox')
+      .first(),
+  ).toHaveAccessibleName(/^10-1.*Up to date/)
+  await update.getByRole('button', { name: 'Update 1' }).click()
+  await expect(editor(page)).toContainText('ships_mc1 = 5')
+})
+
+test('build options reach the assembler, and mistakes in them are explained', async ({
+  page,
+}) => {
+  await createProject(page, 'Options')
+  await replaceCode(
+    page,
+    '* = $1000\n#if DEBUG\n    lda missing\n#endif\n    rts\n',
+  )
+  await expect(page.getByRole('status').getByText(/^Assembled/)).toBeVisible()
+  await page.getByRole('button', { name: 'Build options' }).click()
+  const box = page.getByRole('dialog', { name: 'Build options' })
+  await box.getByRole('textbox').fill('-debugg')
+  await box.getByRole('button', { name: 'Save' }).click()
+  await expect(box.getByRole('alert')).toContainText('-debugg isn’t an option')
+  await box.getByRole('textbox').fill('-define DEBUG')
+  await box.getByRole('button', { name: 'Save' }).click()
+  await expect(
+    page.getByRole('button', { name: /Can't find 'missing'/ }),
+  ).toBeVisible()
+})
+
+test('a big project starts with only the folder in use open', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.getByLabel('Import files').setInputFiles(
+    ['main.asm', ...Array.from({ length: 70 }, (_, i) => `other${i}.asm`)].map(
+      (name) => ({
+        name,
+        mimeType: '',
+        buffer: Buffer.from('* = $1000\n rts\n'),
+      }),
+    ),
+  )
+  await page.getByRole('button', { name: 'New file' }).click()
+  await page.getByLabel('File name').fill('lib/a.asm')
+  await page.getByRole('button', { name: 'Create' }).click()
+  const files = page.getByRole('navigation', { name: 'Files' })
+  const folder = files.getByRole('button', { name: 'lib/', exact: true })
+  await expect(folder).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('tab', { name: 'main.asm' }).click()
+  await expect(folder).toHaveAttribute('aria-expanded', 'false')
+  await folder.click()
+  await expect(files.getByTitle('lib/a.asm')).toBeVisible()
+})
+
+test('a build list makes a cartridge and runs it', async ({ page }) => {
+  await createProject(page, 'Cartridge')
+  const cart = `#import "red.sym"
+.encoding "ascii"
+.segmentdef Crt [start=0, outBin="red.crt"]
+.segmentdef Rom [start=$8000, max=$9fff]
+.segment Crt
+.text "C64 CARTRIDGE   "
+.byte 0,0,0,$40, 1,0, 0,0, 0,1, 0,0,0,0,0,0
+.fill 32, 0
+.text "CHIP"
+.byte 0,0,$20,$10, 0,0, 0,0, $80,0, $20,0
+.segmentout [segments="Rom"]
+.segment Rom
+  .word cold, cold
+  .byte $c3, $c2, $cd, $38, $30
+cold: ldx #0
+!: lda part,x
+  sta start,x
+  inx
+  bne !-
+  jmp start
+part: .import c64 "red.prg"
+  .fill $a000 - *, $ff
+`
+  const file = (name: string, text: string) => ({
+    name,
+    mimeType: 'text/plain',
+    buffer: Buffer.from(text),
+  })
+  await page
+    .getByLabel('Add files', { exact: true })
+    .setInputFiles([
+      file('game.build', 'red.asm -symbolfile\ncart.asm\n'),
+      file(
+        'red.asm',
+        '* = $c000\nstart: lda #RED\n sta $d021\n lda #$1b\n sta $d011\n jmp *\n',
+      ),
+      file('cart.asm', cart),
+    ])
+  await page.getByRole('button', { name: 'Actions for game.build' }).click()
+  await page.getByRole('menuitem', { name: 'Make this the main file' }).click()
+  await expect(
+    page.getByRole('status').getByText(/^Assembled red\.crt, 8K/),
+  ).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect
+    .poll(
+      async () => {
+        const [r, g, b] = await middle(page)
+        return r > 80 && r > g * 1.3 && r > b * 1.3
+      },
+      { timeout: 25_000 },
+    )
+    .toBe(true)
+})
+
+test('a missing file’s folder can be added from the problems list', async ({
+  page,
+}) => {
+  await createProject(page, 'Missing')
+  await page.getByRole('button', { name: 'New file' }).click()
+  await page.getByLabel('File name').fill('lib/colours.asm')
+  await page.getByRole('button', { name: 'Create' }).click()
+  await page.getByRole('tab', { name: 'main.asm' }).click()
+  await replaceCode(page, '#import "colours.asm"\n* = $1000\n    rts\n')
+  await page.getByRole('button', { name: 'Look in lib' }).click()
+  await expect(page.getByText('No problems.')).toBeVisible()
+  await page.getByRole('button', { name: 'Build options' }).click()
+  await expect(page.getByRole('dialog').getByRole('textbox')).toHaveValue(
+    '-libdir lib',
+  )
+})
+
+test('it stops when memory changes or is read, and what it has can be changed', async ({
+  page,
+}) => {
+  await createProject(page, 'Watch')
+  await replaceCode(page, COUNTER)
+  await page.getByRole('button', { name: 'Run' }).click()
+  await page.getByRole('button', { name: 'Registers and memory' }).click()
+  const watches = page.getByRole('region', { name: 'Stop when' })
+  const address = watches.getByLabel('Address to watch')
+  await address.fill('total')
+  await page.keyboard.press('Enter')
+  const line = page.locator('.cm-stopped')
+  const why = page.getByRole('alert')
+  await expect(line).toHaveText('    inx', { timeout: 20_000 })
+  await expect(why).toContainText(/total \$10\w\w changed from/)
+
+  // From the start of the next run too, not before the program begins
+  await page.getByRole('button', { name: 'Start again' }).click()
+  await expect(why).toHaveCount(0)
+  await expect(why).toContainText('changed from 00 to 01', { timeout: 20_000 })
+
+  await watches.getByRole('button', { name: /^Don’t stop when total/ }).click()
+  await address.fill('$0400')
+  await watches.getByLabel('What happens to it').selectOption('is written')
+  await watches.getByRole('button', { name: 'Add' }).click()
+  await page.keyboard.press('F5')
+  await expect(line).toHaveText('    stx $0400')
+  await expect(why).toContainText('about to write $0400')
+
+  const registers = page.getByLabel('Registers', { exact: true })
+  await registers.getByRole('button', { name: /^X 06/ }).click()
+  await page.keyboard.type('2a')
+  await page.keyboard.press('Enter')
+  await expect(registers).toContainText('X2a')
+  await registers.getByRole('button', { name: 'C clear' }).click()
+  await expect(registers.getByRole('button', { name: 'C set' })).toBeVisible()
+  await page.keyboard.press('F10')
+  const bytes = page.getByLabel('Memory contents').getByRole('cell')
+  await expect(bytes.first()).toHaveText('2a')
+
+  await bytes.first().getByRole('button').click()
+  await page.keyboard.type('01')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('zz')
+  await expect(page.getByLabel('New value at $0401')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  )
+  await page.keyboard.press('Escape')
+  await expect(bytes.first()).toHaveText('01')
+})

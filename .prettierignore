@@ -1,0 +1,7 @@
+package-lock.json
+.output
+dist
+src/routeTree.gen.ts
+public/c64
+src/asm/__fixtures__
+.idea

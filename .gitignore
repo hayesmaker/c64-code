@@ -1,2 +1,18 @@
-./idea
+.idea/
 node_modules/
+
+node_modules
+.DS_Store
+dist
+*.local
+.env
+.nitro
+.tanstack
+.output
+
+# Copied from c64-ready by scripts/copy-c64-assets.mjs
+public/c64/
+
+# Playwright
+test-results/
+playwright-report/
