@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { isEmpty } from './drawn'
 import { applyImport, planImport } from './import-pad'
 import type { Project } from '@/project/project'
 import type { PlannedAsset } from './import-pad'
@@ -44,12 +45,17 @@ function about(asset: PadAsset): string {
   ].join(', ')
 }
 
-/** The first time everything, after that what has changed. */
+/** The first time everything with something in it, after that what has changed. */
 function suggested(assets: Array<PlannedAsset>): Set<string> {
+  const allEmpty = assets.every((a) => isEmpty(a.asset))
   const first = assets.every((a) => a.state === 'new')
   return new Set(
     assets
-      .filter((a) => first || (a.state === 'changed' && !a.edited))
+      .filter((a) =>
+        first
+          ? allEmpty || !isEmpty(a.asset)
+          : a.state === 'changed' && !a.edited,
+      )
       .map((a) => a.asset.id),
   )
 }
@@ -58,16 +64,21 @@ function suggested(assets: Array<PlannedAsset>): Set<string> {
 export function PadDialog({
   pad,
   project,
+  starting = false,
   onApply,
   onClose,
 }: {
   pad: PadProject
   project: Project
+  /** The project is a new one, for this. */
+  starting?: boolean
   /** `open`: a file to show, if anything new came in. */
   onApply: (
     change: (p: Project) => Project,
     done: string,
     open: string | undefined,
+    /** For a new project: the map to show, if one was picked. */
+    show?: string,
   ) => void
   onClose: () => void
 }) {
@@ -75,6 +86,10 @@ export function PadDialog({
   const [chosen, setChosen] = useState(() => suggested(plan.assets))
   const first = plan.assets.every((a) => a.state === 'new')
   const picked = plan.assets.filter((a) => chosen.has(a.asset.id))
+  const maps = picked.filter((a) => a.asset.kind === 'map')
+  const [show, setShow] = useState<string>()
+  const shown =
+    maps.find((a) => a.asset.id === show) ?? maps.find((a) => !isEmpty(a.asset))
   const added = picked.filter((a) => a.state === 'new')
   const updated = picked.length - added.length
 
@@ -103,14 +118,17 @@ export function PadDialog({
       <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
-            {first ? 'Add from' : 'Update from'} “{pad.name}”
+            {starting ? 'New project from' : first ? 'Add from' : 'Update from'}{' '}
+            “{pad.name}”
           </DialogTitle>
           <DialogDescription>
-            {first
-              ? 'Each one becomes a source file to import, with labels for its data, sizes and colours. Add this C64-Pad file again after changing it to update them.'
-              : plan.assets.some((a) => a.state === 'changed')
-                ? 'Your code and the labels it uses stay as they are.'
-                : 'What you have from it is up to date. You can add more.'}{' '}
+            {starting
+              ? 'Choose what to use. Each one becomes a source file with labels for its data, and main.asm shows some of them. To update them after changing them in C64-Pad, open the project and add this C64-Pad file to it.'
+              : first
+                ? 'Each one becomes a source file to import, with labels for its data, sizes and colours. Add this C64-Pad file again after changing it to update them.'
+                : plan.assets.some((a) => a.state === 'changed')
+                  ? 'Your code and the labels it uses stay as they are.'
+                  : 'What you have from it is up to date. You can add more.'}{' '}
             They go in <span className="font-mono">{plan.folder}</span>
           </DialogDescription>
         </DialogHeader>
@@ -155,6 +173,7 @@ export function PadDialog({
                       <span className="block truncate">{asset.name}</span>
                       <span className="block truncate text-xs text-muted-foreground">
                         {about(asset)}
+                        {isEmpty(asset) && ' · empty'}
                       </span>
                     </span>
                     <span className="max-w-[45%] shrink-0 text-right text-xs">
@@ -181,6 +200,22 @@ export function PadDialog({
             </p>
           )}
         </div>
+        {starting && maps.length > 1 && (
+          <label className="flex items-center gap-3 text-sm">
+            Map to show when you press Run
+            <select
+              className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-paper px-2"
+              value={shown?.asset.id ?? maps[0].asset.id}
+              onChange={(e) => setShow(e.target.value)}
+            >
+              {maps.map(({ asset }) => (
+                <option key={asset.id} value={asset.id}>
+                  {asset.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
@@ -198,10 +233,13 @@ export function PadDialog({
                     : []),
                 ].join(', ') + ` from ${pad.name}`,
                 added.at(0)?.files[0].path,
+                shown?.asset.id,
               )
             }
           >
-            {summary || (first ? 'Add' : 'Update')}
+            {starting
+              ? 'Create project'
+              : summary || (first ? 'Add' : 'Update')}
           </Button>
         </DialogFooter>
       </DialogContent>

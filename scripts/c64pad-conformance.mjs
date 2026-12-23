@@ -1,5 +1,6 @@
 // Compare the files we make from C64-Pad projects with C64-Pad's own exports,
-// and assemble every one with KickAssembler and with our assembler.
+// and assemble every one, and the programs that new projects start with, with
+// KickAssembler and with our assembler.
 //
 //   npm run c64pad-conformance [-- some.c64pad …]
 //   npm run c64pad-conformance -- --update   also rewrite the unit tests' fixture
@@ -72,6 +73,7 @@ const [theirs, ours] = await Promise.all([
   bundle('code', repo, [
     'src/c64pad/pad-file.ts',
     'src/c64pad/import-pad.ts',
+    'src/c64pad/starter.ts',
     'src/project/project.ts',
     'src/asm/assembler.ts',
   ]),
@@ -237,6 +239,28 @@ function check(name, bytes) {
     writeFileSync(join(dir, main), text)
     jobs.push({ name: `${name}: ${label}`, dir, main, project: full, text })
   }
+  // The program a new project starts with: for everything, then for each asset
+  // by itself, and each map with its charset and all sprites.
+  const sprites = plan.assets.filter((a) => a.asset.kind === 'sprites')
+  const choices = plan.assets.flatMap((a) => {
+    const { charset } = a.asset
+    const own = plan.assets.filter((x) => charset && x.asset.id === charset.id)
+    return [[a], ...(own.length ? [[a, ...own, ...sprites]] : [])]
+  })
+  ;[plan.assets, ...choices].forEach((chosen, i) => {
+    const blank = ours.blankProject(mine)
+    const ids = new Set(chosen.map((a) => a.asset.id))
+    const started = ours.withStarter(
+      ours.applyImport(blank, ours.planImport(blank, mine), ids),
+      mine,
+    )
+    const main = `start-${i}.asm`
+    const { text } = ours.findFile(started, 'main.asm')
+    writeFileSync(join(dir, main), text)
+    const labels = i ? chosen.map((a) => a.label).join(', ') : 'everything'
+    const of = `${name}: starting with ${labels}`
+    jobs.push({ name: of, dir, main, project: started, text })
+  })
   return { problems, count, plan, sums }
 }
 

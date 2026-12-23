@@ -21,8 +21,8 @@ npm run dev
 Open <http://localhost:3001>, make a project and press **Run** (Ctrl+Enter).
 **Import** brings in an existing folder of source.
 
-To use sprites, charsets and maps from C64-Pad, add its `.c64pad` file to a
-project: see [docs/c64-pad.md](docs/c64-pad.md).
+To use sprites, charsets and maps from C64-Pad, import its `.c64pad` file on My
+Projects or add it to a project: see [docs/c64-pad.md](docs/c64-pad.md).
 
 In the editor:
 
