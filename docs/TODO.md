@@ -4,7 +4,6 @@ Not started unless it says so. What is finished is in [PLAN.md](PLAN.md).
 
 ## Editor
 
-- [ ] Rename a label, constant or macro everywhere it's used
 - [ ] Check every program of a project without a [build list](build-lists.md)
 - [ ] Start a project from a `.c64pad` file on My Projects
 

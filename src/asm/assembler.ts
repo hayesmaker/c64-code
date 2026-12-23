@@ -980,7 +980,9 @@ class Pass {
   private namespace(s: { name: string; at: Pos }, within: Scope): Scope {
     const scope = within.namespace(s.name)
     const sym = within.symbols.get(s.name)
-    if (sym) sym.site ??= this.site(s.at, s.name, 'namespace')
+    // Opened again: that's a use of the first.
+    if (sym?.site) this.used(s.at, sym.site)
+    else if (sym) sym.site = this.site(s.at, s.name, 'namespace')
     return scope
   }
 

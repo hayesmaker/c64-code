@@ -31,8 +31,10 @@ In the editor:
 | Ctrl+Enter                 | Run                                              |
 | F12 or Ctrl+click          | Go to where a name is defined (or imported file) |
 | Shift+F12                  | Find a name's uses                               |
+| F2                         | Rename it everywhere                             |
+| F4                         | Switch a number: hex, decimal, binary            |
 | Alt+Left (Ctrl+- on a Mac) | Back                                             |
-| F1, or point at a word     | Help on an instruction or name                   |
+| F1, or point at a word     | Help on an instruction, name or number           |
 | F9, or click the margin    | Breakpoint on or off                             |
 | F5                         | Run; then pause and continue                     |
 | F10 / F11 / Shift+F11      | When stopped: step over, into, out               |

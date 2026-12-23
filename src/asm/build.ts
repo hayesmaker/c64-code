@@ -22,6 +22,8 @@ export interface BuildResult extends AssembleResult {
   /** The program to run and save; may come from .file rather than the source. */
   program: OutputFile | null
   ms: number
+  /** Files a build list made on the way; they go before the project's own. */
+  made?: Array<string>
 }
 
 /** Lists assemble again only what a change affects. */

@@ -174,6 +174,8 @@ describe('wordAt', () => {
     expect(wordAt(' bne !loop-', 8)).toBe('!loop-')
     expect(wordAt(' jmp a.b', 9)).toBe('b')
     expect(wordAt(' lda #$10', 8)).toBeUndefined()
+    expect(wordAt(' sta $adc0', 8)).toBeUndefined()
+    expect(wordAt(' sta $d0,x', 10)).toBe('x')
   })
 })
 

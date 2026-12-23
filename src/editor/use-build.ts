@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Builder } from '@/asm/client'
-import type { BuildResult } from '@/asm/build'
+import type { BuildRequest, BuildResult } from '@/asm/build'
 import type { Project } from '@/project/project'
 
 /** Quiet time after typing before the project is assembled. */
 const DELAY = 200
+
+/** Assembles something else than the project as it is, to see how it goes. */
+export async function buildAside(request: BuildRequest): Promise<BuildResult> {
+  const builder = new Builder()
+  try {
+    return await builder.build(request)
+  } finally {
+    builder.dispose()
+  }
+}
 
 /** Assembles the project shortly after every change. */
 export function useBuild(project: Project) {

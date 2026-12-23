@@ -26,6 +26,8 @@ import { lintGutter, setDiagnostics } from '@codemirror/lint'
 import { completions, kickAssembler } from './asm-language'
 import { breakpointGutter, showBreakpoints, showStopped } from './breakpoints'
 import { helpTooltips } from './help-tooltip'
+import { switchNumber } from './numbers'
+import { textChanges } from './text-changes'
 import type { Command } from '@codemirror/view'
 import type { Diagnostic } from '@/asm/types'
 import type { Known } from './asm-language'
@@ -89,6 +91,7 @@ export interface Names {
   help: (at: Place) => Help | undefined
   goToDefinition: (at: Place) => void
   findUses: (at: Place) => void
+  rename: (at: Place) => void
   /** Back to where the last jump left from. */
   goBack: () => void
 }
@@ -136,7 +139,7 @@ export function CodeEditor({
       return { file, line: line.number, col: pos - line.from + 1 }
     }
     const ask =
-      (what: 'goToDefinition' | 'findUses'): Command =>
+      (what: 'goToDefinition' | 'findUses' | 'rename'): Command =>
       (v) => {
         latest.current.names[what](at(v))
         return true
@@ -192,6 +195,8 @@ export function CodeEditor({
           },
           { key: 'F12', run: ask('goToDefinition') },
           { key: 'Shift-F12', run: ask('findUses') },
+          { key: 'F2', run: ask('rename') },
+          { key: 'F4', run: switchNumber },
           { key: 'Alt-ArrowLeft', mac: 'Ctrl--', run: goBack },
           ...closeBracketsKeymap,
           ...completionKeymap,
@@ -239,9 +244,12 @@ export function CodeEditor({
       shown.current = path
       v.focus()
     }
-    // Changed from outside (a file replaced by an import)
-    if (v.state.doc.toString() !== text)
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } })
+    // Changed from outside (a name renamed, a file replaced by an import)
+    const changes = textChanges(
+      v.state.doc.toString(),
+      text.replace(/\r\n?/g, '\n'),
+    )
+    if (changes.length) v.dispatch({ changes })
   }, [path, text])
 
   useEffect(() => {

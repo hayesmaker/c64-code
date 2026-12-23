@@ -551,3 +551,111 @@ test('the progress bar stays inside the C64 panel', async ({ page }) => {
   await expect(bar).toHaveCount(1)
   await expect(bar).toHaveCSS('opacity', '0', { timeout: 20_000 })
 })
+
+test('a name can be renamed everywhere, without moving a breakpoint', async ({
+  page,
+}) => {
+  await createProject(page, 'Rename')
+  await replaceCode(page, `${NAMES}#if NEVER\n    jmp finish\n#endif\n`)
+  await expect(
+    page.getByRole('status').getByText(/^Assembled 8 bytes/),
+  ).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('F9')
+  await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(1)
+  await page.keyboard.press('End')
+  await page.keyboard.press('F2')
+
+  const dialog = page.getByRole('dialog', { name: 'Rename finish' })
+  await expect(dialog).toContainText('2 places in 1 file')
+  await expect(dialog.getByRole('checkbox')).toBeChecked()
+  const name = dialog.getByLabel('New name')
+  await name.fill('table')
+  await name.press('Enter')
+  await expect(dialog.getByRole('alert')).toContainText('already defined')
+  await name.fill('theEnd')
+  await name.press('Enter')
+  await expect(dialog).toBeHidden()
+
+  await expect(page.locator('.cm-line', { hasText: 'theEnd' })).toHaveCount(3)
+  await expect(page.locator('.cm-line', { hasText: 'finish' })).toHaveCount(0)
+  await expect(page.locator('.cm-breakpoint:visible')).toHaveCount(1)
+
+  // Back in the code, where one undo takes it all back
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(page.locator('.cm-line', { hasText: 'finish' })).toHaveCount(3)
+})
+
+test('renaming keeps the running program and its watches', async ({ page }) => {
+  await createProject(page, 'Rename and watch')
+  await replaceCode(page, COUNTER)
+  await page.getByRole('button', { name: 'Run' }).click()
+  await page.getByRole('button', { name: 'Registers and memory' }).click()
+  const watches = page.getByRole('region', { name: 'Stop when' })
+  await watches.getByLabel('Address to watch').fill('total')
+  await page.keyboard.press('Enter')
+  const why = page.getByRole('alert')
+  await expect(why).toContainText('total $10', { timeout: 20_000 })
+
+  await page
+    .locator('.cm-line', { hasText: 'total' })
+    .getByText('total')
+    .first()
+    .click()
+  await page.keyboard.press('F2')
+  await page.getByLabel('New name').fill('score')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog')).toBeHidden()
+
+  // Still stopped in the same place, and the code still matches
+  await expect(page.locator('.cm-stopped')).toHaveCount(1)
+  await expect(page.getByText(/The code has changed since/)).toHaveCount(0)
+  await expect(
+    watches.getByRole('button', { name: /^Don’t stop when score/ }),
+  ).toBeVisible()
+  await page.keyboard.press('F5')
+  await expect(why).toContainText('score $10', { timeout: 20_000 })
+})
+
+test('numbers show in hex, decimal and binary, and can be switched', async ({
+  page,
+}) => {
+  await createProject(page, 'Numbers')
+  await replaceCode(page, '* = $1000\n    lda #10\n')
+  const line = page.locator('.cm-line', { hasText: 'lda' })
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('End')
+  for (const want of ['%00001010', '$0a', '10']) {
+    await page.keyboard.press('F4')
+    await expect(line).toHaveText(`    lda #${want}`)
+  }
+
+  const help = page.getByLabel('Help')
+  await line.getByText('10').hover()
+  await expect(help).toContainText('$0a')
+  await expect(help.locator('[aria-current]')).toContainText('10')
+  await help.getByRole('button', { name: /Binary/ }).click()
+  await expect(line).toHaveText('    lda #%00001010')
+  await expect(help).toBeHidden()
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(line).toHaveText('    lda #10')
+
+  // F1 with the pointer on it too: one box, which stays when that leaves
+  await line.getByText('10').click()
+  await expect(help).toBeVisible()
+  await page.keyboard.press('F1')
+  await expect(help).toHaveCount(1)
+  await page.mouse.move(700, 600)
+  await page.waitForTimeout(600)
+  await expect(help).toHaveCount(1)
+  await help.getByRole('button', { name: /Hex/ }).click()
+  await expect(line).toHaveText('    lda #$0a')
+  await page.keyboard.press('F1')
+  await expect(help).toContainText('$0a')
+  await page.keyboard.press('Escape')
+  await expect(help).toHaveCount(0)
+})

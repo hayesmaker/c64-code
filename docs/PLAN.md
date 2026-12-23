@@ -27,7 +27,7 @@ Choices made along the way, open to change:
    memory map, C64 panel, the assembler itself.
 2. **Code intelligence** (done): opcode help with cycle counts, go to label,
    find uses, help on names with their value and comment, completion that fits
-   the place. Not done: renaming a name everywhere.
+   the place, renaming a name everywhere it's used, numbers in hex, decimal and binary.
 3. **C64-Pad assets** (done): add a `.c64pad` project; its sprites, charsets
    and maps become files the code can use, and update when it's added again.
    See [c64-pad.md](c64-pad.md). Not done: where sprites are placed on maps.

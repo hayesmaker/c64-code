@@ -34,6 +34,7 @@ import { PadDialog } from '@/c64pad/pad-dialog'
 import { isPadFile, readPadFile } from '@/c64pad/pad-file'
 import { SourceMap, toggle } from '@/debug/source-map'
 import { useStoredBreakpoints } from '@/debug/use-breakpoints'
+import { useStoredWatches } from '@/debug/use-watches'
 import { parseBuildOptions } from '@/project/build-options'
 import { foldersWith, withLibDir } from '@/project/find-missing'
 import { exportZip } from '@/project/archive'
@@ -57,12 +58,16 @@ import { CodeEditor } from './code-editor'
 import { CodeIndex, fileAt, lineOf, wordAt } from './code-index'
 import { FileTree } from './file-tree'
 import { signature } from './help-tooltip'
+import { RenameDialog } from './rename-dialog'
+import { changed, planRename, renameAddress, renamed } from './rename'
 import { Splitter, useStoredSize } from './splitter'
-import { useBuild } from './use-build'
+import { buildAside, useBuild } from './use-build'
 import type { Known } from './asm-language'
 import type { BuildTab, Uses } from './build-panel'
 import type { Jump } from './code-editor'
 import type { Help, Place } from './code-index'
+import type { Renaming } from './rename'
+import type { BuildResult } from '@/asm/build'
 import type { AsmSymbol } from '@/asm/types'
 import type { PadProject } from '@/c64pad/pad-file'
 import type { Machine } from '@/debug/machine'
@@ -125,6 +130,13 @@ export function Workbench() {
   /** Address the C64 is stopped at. */
   const [stoppedAt, setStoppedAt] = useState<number | null>(null)
   const [breakpoints, setBreakpoints] = useStoredBreakpoints(project.id)
+  const [watches, setWatches] = useStoredWatches(project.id)
+  /** A name being renamed, with the project and build that it was found in. */
+  const [renaming, setRenaming] = useState<{
+    plan: Renaming
+    project: Project
+    built: BuildResult
+  } | null>(null)
   const [buildTab, setBuildTab] = useState<BuildTab>('problems')
   const [uses, setUses] = useState<Uses | null>(null)
   /** Where jumps left from, newest last. */
@@ -379,6 +391,51 @@ export function Workbench() {
     })
     setBuildTab('uses')
   }
+  const startRename = async (at: Place) => {
+    const built = await build()
+    if (!built?.ok) {
+      showToast('Fix the problems first, then rename it')
+      return
+    }
+    const plan = planRename(project, built, at)
+    if (typeof plan === 'string') showToast(plan, 4000)
+    else setRenaming({ plan, project, built })
+  }
+  /** Rename for real only if the program stays the same. */
+  const rename = async (to: string, unbuilt: boolean) => {
+    if (!renaming) return undefined
+    const { plan, project: from, built } = renaming
+    const { main, options } = from
+    const places = [...plan.places, ...(unbuilt ? plan.unbuilt : [])]
+    const files = renamed(from.files, places, plan.name, to)
+    let after: BuildResult
+    try {
+      after = await buildAside({ files, main, options })
+    } catch (e) {
+      return (e as Error).message
+    }
+    const wrong = changed(built, after, places, plan.name, to)
+    if (wrong) return wrong
+    if (session.getSnapshot().project.files !== from.files)
+      return 'The code has changed meanwhile. Close this and try again'
+    session.update((p) => ({ ...p, files }))
+    setWatches(
+      watches.map((w) => ({
+        ...w,
+        where: renameAddress(w.where, built.symbols, after.symbols),
+      })),
+    )
+    // What's running is the same program, so it still matches the code.
+    if (c64 && !stale) setC64({ ...c64, files, symbols: after.symbols })
+    setUses(null)
+    if (buildTab === 'uses') setBuildTab('problems')
+    const count = new Set(places.map((p) => p.file)).size
+    showToast(
+      `Renamed in ${places.length} place${places.length === 1 ? '' : 's'}${count > 1 ? `, in ${count} files` : ''}`,
+      3000,
+    )
+    return undefined
+  }
   const goBack = () => {
     let to = visited.current.pop()
     while (to && !findFile(project, to.file)) to = visited.current.pop()
@@ -553,6 +610,7 @@ export function Workbench() {
                     help,
                     goToDefinition: (at) => void goToDefinition(at),
                     findUses: (at) => void findUses(at),
+                    rename: (at) => void startRename(at),
                     goBack,
                   }}
                   stops={{
@@ -619,7 +677,6 @@ export function Workbench() {
               <div className="shrink-0" style={{ width: c64Width.size }}>
                 <Suspense fallback={null}>
                   <EmulatorPanel
-                    projectId={project.id}
                     prg={c64.prg}
                     run={c64.run}
                     note={
@@ -629,6 +686,8 @@ export function Workbench() {
                     }
                     breakpoints={stopsAt}
                     symbols={c64.symbols}
+                    watches={watches}
+                    onWatches={setWatches}
                     onDebug={onDebug}
                     onRestart={() =>
                       setC64((c) => c && { ...c, run: c.run + 1 })
@@ -642,6 +701,13 @@ export function Workbench() {
         </div>
       </div>
 
+      {renaming && (
+        <RenameDialog
+          renaming={renaming.plan}
+          onRename={rename}
+          onClose={() => setRenaming(null)}
+        />
+      )}
       {pads.length > 0 && (
         <PadDialog
           key={`${pads[0].id} ${pads.length}`}
