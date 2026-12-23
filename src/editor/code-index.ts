@@ -146,8 +146,12 @@ export const lineOf = (project: Files, { file, line }: Place): string =>
 
 /** The name touching a column: `loop`, or `!loop-` for a multi label. */
 export function wordAt(text: string, col: number): string | undefined {
-  for (const m of text.matchAll(/!(?:[A-Za-z_]\w*)?(?:\++|-+|:)|[A-Za-z_]\w*/g))
-    if (col >= m.index + 1 && col <= m.index + m[0].length + 1) return m[0]
+  // Numbers too, or the `d020` in `$d020` would be a name.
+  for (const m of text.matchAll(
+    /\$[\da-fA-F]+|!(?:[A-Za-z_]\w*)?(?:\++|-+|:)|[A-Za-z_]\w*/g,
+  ))
+    if (col >= m.index + 1 && col <= m.index + m[0].length + 1)
+      return m[0].startsWith('$') ? undefined : m[0]
   return undefined
 }
 

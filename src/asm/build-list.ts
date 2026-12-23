@@ -43,7 +43,10 @@ export class BuildListCache {
   steps = new Map<string, Done>()
 }
 
-type Result = AssembleResult & { program: OutputFile | null }
+type Result = AssembleResult & {
+  program: OutputFile | null
+  made: Array<string>
+}
 
 export function runBuildList(request: Request, cache: BuildListCache): Result {
   const { main, readFile } = request
@@ -94,6 +97,7 @@ export function runBuildList(request: Request, cache: BuildListCache): Result {
     files: failed || !last ? [] : last.done.result.files,
     blocks: last?.done.result.blocks ?? [],
     program,
+    made: [...made.keys()],
   }
 }
 

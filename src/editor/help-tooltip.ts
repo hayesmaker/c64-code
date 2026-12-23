@@ -1,9 +1,11 @@
 import { StateEffect, StateField } from '@codemirror/state'
-import { hoverTooltip, showTooltip } from '@codemirror/view'
+import { closeHoverTooltips, hoverTooltip, showTooltip } from '@codemirror/view'
 import type { Extension } from '@codemirror/state'
 import type { Command, Tooltip, EditorView } from '@codemirror/view'
 import type { Definition } from '@/asm/types'
+import { BASES, numberAt, writeAs } from './numbers'
 import type { Help } from './code-index'
+import type { NumberAt } from './numbers'
 
 type Lookup = (line: number, col: number) => Help | undefined
 
@@ -21,6 +23,39 @@ export function helpContent(help: Help): HTMLElement {
   box.setAttribute('aria-label', 'Help')
   if (help.k === 'name') describeName(box, help)
   else describeOpcode(box, help)
+  return box
+}
+
+/** A number written each way; clicking one puts it in the code. */
+function numberContent(view: EditorView, number: NumberAt): HTMLElement {
+  const box = el('div', 'px-1 py-1 text-sm')
+  box.setAttribute('aria-label', 'Help')
+  for (const base of BASES) {
+    const here = base === number.base
+    const row = el(
+      'button',
+      `flex w-full gap-3 rounded px-2 py-0.5 text-left ${here ? '' : 'cursor-pointer hover:bg-muted'}`,
+    ) as HTMLButtonElement
+    row.type = 'button'
+    row.disabled = here
+    if (here) row.setAttribute('aria-current', 'true')
+    else row.title = `Write it in ${base}`
+    row.append(
+      el('span', `w-14 ${MUTED}`, base[0].toUpperCase() + base.slice(1)),
+      el(
+        'span',
+        `font-mono ${here ? 'font-semibold text-primary' : ''}`,
+        number.written[base],
+      ),
+    )
+    // Not on click: the editor would lose the keyboard first.
+    row.addEventListener('mousedown', (e) => e.preventDefault())
+    row.addEventListener('click', () => writeAs(view, number, base))
+    box.append(row)
+  }
+  box.append(
+    el('div', `px-2 pt-1 text-xs ${MUTED}`, 'Click one to use it, or press F4'),
+  )
   return box
 }
 
@@ -146,15 +181,33 @@ export function helpTooltips(lookup: Lookup): {
   close: Command
 } {
   const tooltip = (view: EditorView, pos: number): Tooltip | null => {
+    const number = numberAt(view.state, pos)
+    if (number)
+      return {
+        pos: number.from,
+        end: number.to,
+        above: true,
+        create: () => ({ dom: numberContent(view, number) }),
+      }
     const help = lookup(...place(view, pos))
     if (!help) return null
     return { pos, above: true, create: () => ({ dom: helpContent(help) }) }
   }
   return {
-    extension: [hoverTooltip(tooltip, { hideOnChange: true }), helpField],
+    extension: [
+      // Not on top of the one that F1 opened
+      hoverTooltip(
+        (view, pos) =>
+          view.state.field(helpField) ? null : tooltip(view, pos),
+        { hideOnChange: true },
+      ),
+      helpField,
+    ],
     open: (view) => {
       const found = tooltip(view, view.state.selection.main.head)
-      view.dispatch({ effects: setHelp.of(found) })
+      // It takes the place of the pointer's, and stays when that moves away.
+      if (found)
+        view.dispatch({ effects: [closeHoverTooltips, setHelp.of(found)] })
       // Even without help to show, F1 shouldn't open the browser's own.
       return true
     },

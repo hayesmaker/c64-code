@@ -15,12 +15,12 @@ import { isCartridge } from '@/asm/build'
 import { DebugPanel } from '@/debug/debug-panel'
 import { BASIC_RUN, Machine } from '@/debug/machine'
 import { parseAddress } from '@/debug/address'
-import { useStoredWatches } from '@/debug/use-watches'
 import { guardSound } from '@/debug/sound-guard'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { AsmSymbol } from '@/asm/types'
 import type { Core, Status } from '@/debug/machine'
+import type { SavedWatch } from '@/debug/use-watches'
 import type { SoundSource } from '@/debug/sound-guard'
 
 const BASE = import.meta.env.BASE_URL
@@ -53,17 +53,17 @@ let teardown: Promise<void> = Promise.resolve()
  * cursor isn't in the editor or another text field.
  */
 export function EmulatorPanel({
-  projectId,
   prg,
   run,
   note,
   breakpoints,
   symbols,
+  watches: saved,
+  onWatches,
   onDebug,
   onRestart,
   onClose,
 }: {
-  projectId: string
   /** A PRG, or a cartridge (.crt). */
   prg: Uint8Array
   /** Goes up by one for each run. */
@@ -73,6 +73,9 @@ export function EmulatorPanel({
   breakpoints: Array<number>
   /** Names in the program that's running. */
   symbols: Array<AsmSymbol>
+  /** Memory to stop for. */
+  watches: Array<SavedWatch>
+  onWatches: (watches: Array<SavedWatch>) => void
   /** The C64 has stopped, stepped or carried on; undefined when it's gone. */
   onDebug: (machine: Machine | undefined) => void
   onRestart: () => void
@@ -90,7 +93,6 @@ export function EmulatorPanel({
   })
   const [debugging, setDebugging] = useState(false)
   const paused = debug.status === 'paused'
-  const [saved, setSaved] = useStoredWatches(projectId)
   const watches = useMemo(
     () =>
       saved.flatMap(({ where, when }) => {
@@ -316,7 +318,7 @@ export function EmulatorPanel({
           version={debug.version}
           symbols={symbols}
           watches={saved}
-          onWatches={setSaved}
+          onWatches={onWatches}
         />
       )}
       {(error ?? note) && (
