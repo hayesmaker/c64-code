@@ -111,6 +111,7 @@ export type Stmt = { pos: Pos; id: number } & (
   | { k: 'segment'; name: string; params?: Array<Param>; block?: Expr }
   | { k: 'segmentout'; params: Array<Param> }
   | { k: 'outfile'; params: Array<Param> }
+  | { k: 'disk'; params: Array<Param>; files: Array<Array<Param>> }
   | { k: 'memblock'; name: Expr }
   | { k: 'encoding'; name: Expr }
   | { k: 'cpu'; name: string }

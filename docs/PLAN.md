@@ -36,7 +36,8 @@ Choices made along the way, open to change:
    [debugger.md](debugger.md).
 5. **Ports**: to be planned when the web version is right.
 
-Programs made in several goes, such as cartridges, are explained in
+Projects can make a program, a cartridge, a disk or a tape: see
+[targets.md](targets.md). Programs made in several goes, such as cartridges, are explained in
 [build-lists.md](build-lists.md).
 
 What's left to do is in [TODO.md](TODO.md); assembler gaps are explained in

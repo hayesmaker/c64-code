@@ -11,6 +11,8 @@ import { exportZip, importProject } from '@/project/archive'
 import { PadDialog } from '@/c64pad/pad-dialog'
 import { isPadFile, readPadFile } from '@/c64pad/pad-file'
 import { blankProject, withStarter } from '@/c64pad/starter'
+import { NewProjectDialog } from '@/targets/target-dialog'
+import { setTarget } from '@/targets/targets'
 import { WorksheetLayout } from '@/components/worksheet/worksheet-layout'
 import { Breadcrumbs } from '@/components/worksheet/breadcrumbs'
 import { ConfirmDialog, PromptDialog } from '@/components/dialogs'
@@ -286,14 +288,16 @@ function Projects() {
           }}
         />
       )}
-      <PromptDialog
-        open={dialog?.kind === 'new'}
-        onOpenChange={(o) => !o && setDialog(null)}
-        title="New project"
-        label="Project name"
-        submitLabel="Create"
-        onSubmit={(name) => void run(() => open(createProject({ name })))}
-      />
+      {dialog?.kind === 'new' && (
+        <NewProjectDialog
+          onClose={() => setDialog(null)}
+          onCreate={(name, target) =>
+            void run(() =>
+              open(setTarget(createProject({ name }), target).project),
+            )
+          }
+        />
+      )}
       <PromptDialog
         open={dialog?.kind === 'rename'}
         onOpenChange={(o) => !o && setDialog(null)}

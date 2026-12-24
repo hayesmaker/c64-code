@@ -1,0 +1,15 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`targets > makes the same bytes as before 1`] = `
+{
+  "cart16k": "420164af",
+  "cart8k": "b4cc535e",
+  "d64": "e55ded8f",
+  "d81": "f69fa28d",
+  "easyflash": "d92cf2ba",
+  "gmod2": "bf0a615",
+  "magicdesk": "932ee085",
+  "ocean": "71df9ebe",
+  "tap": "ddf180a1",
+}
+`;
